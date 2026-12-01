@@ -5,6 +5,7 @@ import { HealthController } from './health/health.controller.js';
 import { CreateUsers1763740800000 } from './migrations/1763740800000-CreateUsers.js';
 import { User } from './users/user.entity.js';
 import { UsersModule } from './users/users.module.js';
+import { MessagingModule } from './messaging/messaging.module.js';  
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { UsersModule } from './users/users.module.js';
         synchronize: false, // never let TypeORM change the schema on its own
       }),
     }),
+    MessagingModule, 
     UsersModule,
   ],
   // The root module's routes are registered before imported modules' routes, so
