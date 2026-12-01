@@ -1,13 +1,8 @@
-<<<<<<< Updated upstream
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-=======
 import { randomUUID } from 'node:crypto';                                      
 import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';                  
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EXCHANGE, Events, type UserDeletedEvent } from 'contracts'; 
->>>>>>> Stashed changes
 import { Repository } from 'typeorm';
 import { CreateUserDto } from './dto/create-user.dto.js';
 import { User } from './user.entity.js';
