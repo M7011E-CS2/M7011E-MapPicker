@@ -1,0 +1,16 @@
+export const EXCHANGE = 'mappick.events';
+export const DEAD_LETTER_EXCHANGE = 'mappick.dlx';
+export const DEAD_LETTER_QUEUE = 'mappick.dead-letters';
+
+export const Events = {
+  UserDeleted: 'user.deleted',
+} as const;
+
+export interface EventEnvelope {
+  eventId: string;     // unique per event, used to skip duplicates
+  occurredAt: string;  // ISO 8601
+}
+
+export interface UserDeletedEvent extends EventEnvelope {
+  userId: string;      // Keycloak sub
+}
