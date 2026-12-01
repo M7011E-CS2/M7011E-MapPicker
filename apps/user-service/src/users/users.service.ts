@@ -1,8 +1,13 @@
-import { randomUUID } from 'node:crypto';                                       // NEW
-import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';                    // NEW
+<<<<<<< Updated upstream
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EXCHANGE, Events, type UserDeletedEvent } from 'contracts';            // NEW
+=======
+import { randomUUID } from 'node:crypto';                                      
+import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';                  
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { EXCHANGE, Events, type UserDeletedEvent } from 'contracts'; 
+>>>>>>> Stashed changes
 import { Repository } from 'typeorm';
 import { CreateUserDto } from './dto/create-user.dto.js';
 import { User } from './user.entity.js';
@@ -11,7 +16,10 @@ import { User } from './user.entity.js';
 @Injectable()
 export class UsersService {
   // TypeORM gives us a Repository<User> with typed, parameterized queries (no raw SQL strings).
-  constructor(@InjectRepository(User) private readonly users: Repository<User>) {}
+  constructor(
+    @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly amqp: AmqpConnection,
+  ) {}
 
   findAll(): Promise<User[]> {
     return this.users.find({ order: { username: 'ASC' } });
