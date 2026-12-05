@@ -19,5 +19,4 @@ export interface UserDeletedEvent extends EventEnvelope {
 // Todo change for what we get from leetify
 export interface StatsImportedEvent extends EventEnvelope {
   userId: string;   // Keycloak sub of the player
-  matchId: string;  // the match's id at Leetify; same for every player in it
 }

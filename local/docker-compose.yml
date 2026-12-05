@@ -1,30 +1,36 @@
 # Local development infrastructure. Start with:
-#   docker compose -f local/docker-compose.yml up -d
-# The credentials below are for local development only — never reuse them in the cluster.
+# docker compose -f local/docker-compose.yml up -d
+# The credentials below are for local development
 services:
   postgres:
     image: postgres:17
     environment:
+      # Admin account only. Each service's database and login come from
+      # ./postgres-init/ (one SQL file per service), like infra/postgres.yaml.
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
-      - '5432:5432'
+      - '127.0.0.1:5432:5432' 
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U user_service']
+      test: ['CMD-SHELL', 'pg_isready -U postgres']
       interval: 5s
       timeout: 3s
       retries: 10
   rabbitmq:
     image: rabbitmq:4-management
     ports:
-      - '5672:5672'   # AMQP, what the services connect to
-      - '15672:15672' # dashboard: http://localhost:15672
+      - '127.0.0.1:5672:5672'   # AMQP, what the services connect to
+      - '127.0.0.1:15672:15672' # dashboard: http://localhost:15672
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
     healthcheck:
       test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
 volumes:
   postgres-data:
