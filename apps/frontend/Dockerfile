@@ -12,6 +12,19 @@ COPY apps/frontend/package.json ./apps/frontend/
 RUN pnpm install --frozen-lockfile --filter frontend...
 
 COPY apps/frontend ./apps/frontend
+
+# Vite inlines VITE_* variables into the JS bundle at BUILD time, so they must be
+# passed as build args (docker build --build-arg ...). Setting them as env vars on
+# the running container has no effect: nginx only serves the finished static files.
+# These are public values (Keycloak public client), not secrets.
+ARG VITE_KEYCLOAK_URL
+ARG VITE_KEYCLOAK_REALM
+ARG VITE_KEYCLOAK_CLIENT_ID
+ARG VITE_API_BASE_URL=/api
+ENV VITE_KEYCLOAK_URL=$VITE_KEYCLOAK_URL \
+    VITE_KEYCLOAK_REALM=$VITE_KEYCLOAK_REALM \
+    VITE_KEYCLOAK_CLIENT_ID=$VITE_KEYCLOAK_CLIENT_ID \
+    VITE_API_BASE_URL=$VITE_API_BASE_URL
 RUN pnpm --filter frontend build
 
 # ---------- 2. runtime: serve static files with nginx as non-root ----------

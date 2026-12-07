@@ -68,7 +68,13 @@ jobs:
         with:
           context: .
           file: ${{ steps.df.outputs.file }}
-          build-args: SERVICE=${{ matrix.service }}
+          # VITE_* are only used by the frontend Dockerfile (baked into the bundle);
+          # other services ignore them. Public values, not secrets.
+          build-args: |
+            SERVICE=${{ matrix.service }}
+            VITE_KEYCLOAK_URL=${{ vars.VITE_KEYCLOAK_URL }}
+            VITE_KEYCLOAK_REALM=${{ vars.VITE_KEYCLOAK_REALM }}
+            VITE_KEYCLOAK_CLIENT_ID=${{ vars.VITE_KEYCLOAK_CLIENT_ID }}
           push: true
           tags: ${{ steps.image.outputs.name }}:${{ github.sha }}
           # Links the package to this repo in GHCR
