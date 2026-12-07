@@ -1,3 +1,4 @@
+import { LeetifyProfileLookup } from './components/LeetifyProfileLookup'
 import { useEffect, useState } from 'react';
 import type { KeycloakProfile } from 'keycloak-js';
 import { UserServiceStatus } from './components/UserServiceStatus'
@@ -79,6 +80,8 @@ function App() {
 
         <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-5">
           <UserServiceStatus />
+          {/* TODO(demo): demo-only lookup, replace with the import flow (see LeetifyProfileLookup). */}
+          <LeetifyProfileLookup />
         </div>
       </main>
 
