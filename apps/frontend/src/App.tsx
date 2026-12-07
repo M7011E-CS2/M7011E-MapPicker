@@ -1,3 +1,4 @@
+import { LeetifyProfileLookup } from './components/LeetifyProfileLookup'
 import { UserServiceStatus } from './components/UserServiceStatus'
 
 function App() {
@@ -28,6 +29,8 @@ function App() {
 
         <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-5">
           <UserServiceStatus />
+          {/* TODO(demo): demo-only lookup, replace with the import flow (see LeetifyProfileLookup). */}
+          <LeetifyProfileLookup />
         </div>
       </main>
 
