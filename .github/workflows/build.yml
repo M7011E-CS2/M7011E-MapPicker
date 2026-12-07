@@ -16,7 +16,7 @@ env:
   REGISTRY: ghcr.io
   GITOPS_REPO: M7011E-CS2/M7011E-GitOps
   # Single list of deployable services. Add a service here + deploy/values/<name>.yaml.
-  SERVICES: '["user-service", "frontend"]'
+  SERVICES: '["user-service", "leetify-service", "frontend"]'
 
 # Default: read-only token. Jobs ask for more only where needed.
 permissions:
