@@ -12,6 +12,8 @@ services:
       - '5432:5432'
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      # Creates the other services' databases (e.g. stats_service) on first start.
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U user_service']
       interval: 5s
@@ -37,6 +39,21 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  keycloak:
+    # Same version as the cluster (deploy/charts/keycloak). Dev mode: in-memory H2, no volume,
+    # so the realm below is re-imported whenever the container is recreated.
+    # Admin console: http://localhost:8080/admin (admin / admin)
+    # Test login in realm "mappick": testuser / testuser (sub 22222222-2222-4222-8222-222222222222)
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ['start-dev', '--import-realm']
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    ports:
+      - '8080:8080'
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
 
 volumes:
   postgres-data:

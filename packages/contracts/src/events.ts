@@ -6,6 +6,7 @@ export const Events = {
   UserDeleted: 'user.deleted',
   ImportRequested: 'import.requested',
   ProfileImported: 'profile.imported',
+  MatchesImported: 'matches.imported',
 } as const;
 
 export interface EventEnvelope {
@@ -36,7 +37,61 @@ export interface ProfileImportedEvent extends EventEnvelope {
   winrate: number;     // 0–1, e.g. 0.4333
   totalMatches: number;
   ranks: PlayerRanks;
+  // Added later: optional, so consumers must accept events without it (older publishers).
+  skillRatings?: SkillRatings | null; // null = Leetify sent no ratings (e.g. private profile)
 }
+
+/**
+ * Leetify's profile ratings, copied as-is (each on Leetify's own scale, never rescaled).
+ * null = Leetify did not send that rating.
+ */
+export interface SkillRatings {
+  aim: number | null;
+  positioning: number | null;
+  utility: number | null;
+  clutch: number | null;
+  opening: number | null;
+  ctLeetify: number | null;  // Leetify rating on the CT side
+  tLeetify: number | null;   // Leetify rating on the T side
+}
+
+/**
+ * The player's recent matches were fetched from Leetify.
+ * Publisher: leetify-service (right after profile.imported). Consumer: stats-service.
+ * A finished match never changes, so consumers store each (userId, matchId) once and skip duplicates.
+ */
+export interface MatchesImportedEvent extends EventEnvelope {
+  userId: string;            // Keycloak sub
+  matches: ImportedMatch[];
+}
+
+/** One match from the player's point of view. Values are Leetify's own, never recalculated. */
+export interface ImportedMatch {
+  matchId: string;           // Leetify's match id
+  finishedAt: string;        // ISO 8601
+  mapName: string;           // e.g. "de_inferno"
+  dataSource: string;        // e.g. "matchmaking", "faceit"
+  outcome: MatchOutcome;     // from the player's team's point of view
+  roundsWon: number;
+  roundsLost: number;
+  kills: number;
+  deaths: number;
+  leetifyRating: number;     // Leetify's rating for this match, as-is
+  // Added later: optional, so consumers must accept matches without them (older publishers).
+  assists?: number;
+  headshotKills?: number;
+  totalDamage?: number;
+  damagePerRound?: number;   // Leetify's dpr, as-is
+  roundsSurvived?: number;
+  mvps?: number;
+  multi3k?: number;          // rounds with exactly 3 kills
+  multi4k?: number;
+  multi5k?: number;
+  ctLeetifyRating?: number | null; // null = Leetify has no CT/T split for this match
+  tLeetifyRating?: number | null;
+}
+
+export type MatchOutcome = 'win' | 'loss' | 'tie';
 
 /** null = the player has no rank there (e.g. never played Premier, no FACEIT account). */
 export interface PlayerRanks {
@@ -44,4 +99,13 @@ export interface PlayerRanks {
   faceit: number | null;     // FACEIT level 1–10
   faceitElo: number | null;  // FACEIT Elo, e.g. 3555
   leetify: number | null;    // Leetify rating, e.g. 2.68
+  // Added later: optional, so consumers must accept events without them (older publishers).
+  wingman?: number | null;   // Wingman rank
+  renown?: number | null;    // Renown rank
+  competitive?: CompetitiveRank[]; // Competitive (non-Premier) rank per map; [] = none
+}
+
+export interface CompetitiveRank {
+  mapName: string;           // e.g. "de_inferno"
+  rank: number;              // CS2 Competitive skill group, as Leetify reports it
 }

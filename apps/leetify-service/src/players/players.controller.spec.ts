@@ -27,7 +27,7 @@ describe('PlayersController', () => {
       name: 's1mple',
       winrate: 0.4333,
       totalMatches: 3662,
-      ranks: { premier: 26235, faceit: 10, faceitElo: 3555, leetify: 2.68 },
+      ranks: { premier: 26235, faceit: 10, faceitElo: 3555, leetify: 2.68, wingman: null, renown: null, competitive: [] },
     });
     expect(leetify.getProfile).toHaveBeenCalledWith(STEAM_ID);
   });

@@ -17,16 +17,53 @@ const profile = {
   name: 's1mple',
   winrate: 0.4333,
   total_matches: 3662,
-  ranks: { leetify: 2.68, premier: 26235, faceit: 10, faceit_elo: 3555 },
+  ranks: {
+    leetify: 2.68,
+    premier: 26235,
+    faceit: 10,
+    faceit_elo: 3555,
+    wingman: 18,
+    renown: 12000,
+    competitive: [{ map_name: 'de_inferno', rank: 17 }],
+  },
+  rating: { aim: 92.1, positioning: 61.4, utility: 55.2, clutch: 0.14, opening: 0.03, ct_leetify: 0.05, t_leetify: 0.02 },
 };
 
+/** Shape of an element of GET /v3/profile/matches (only this player's stats entry). */
+function leetifyMatch(id: string, ownScore: number, otherScore: number, steam64Id = event.steam64Id) {
+  return {
+    id,
+    finished_at: '2026-12-01T20:15:00.000Z',
+    data_source: 'matchmaking',
+    map_name: 'de_inferno',
+    has_banned_player: false,
+    team_scores: [
+      { team_number: 2, score: ownScore },
+      { team_number: 3, score: otherScore },
+    ],
+    stats: [
+      {
+        steam64_id: steam64Id,
+        name: 's1mple',
+        initial_team_number: 2,
+        rounds_won: ownScore,
+        rounds_lost: otherScore,
+        total_kills: 24,
+        total_deaths: 15,
+        leetify_rating: 0.0712,
+      },
+    ],
+  };
+}
+
 describe('ImportRequestedListener', () => {
-  let leetify: { getProfile: ReturnType<typeof vi.fn> };
+  let leetify: { getProfile: ReturnType<typeof vi.fn>; getProfileMatches: ReturnType<typeof vi.fn> };
   let amqp: { publish: ReturnType<typeof vi.fn> };
   let listener: ImportRequestedListener;
 
   beforeEach(() => {
-    leetify = { getProfile: vi.fn() };
+    // Default: the player has no recent matches, so only profile.imported is published.
+    leetify = { getProfile: vi.fn(), getProfileMatches: vi.fn().mockResolvedValue([]) };
     amqp = { publish: vi.fn().mockResolvedValue(true) };
     listener = new ImportRequestedListener(
       leetify as unknown as LeetifyService,
@@ -47,7 +84,24 @@ describe('ImportRequestedListener', () => {
         userId: event.userId,
         winrate: 0.4333,
         totalMatches: 3662,
-        ranks: { premier: 26235, faceit: 10, faceitElo: 3555, leetify: 2.68 },
+        ranks: {
+          premier: 26235,
+          faceit: 10,
+          faceitElo: 3555,
+          leetify: 2.68,
+          wingman: 18,
+          renown: 12000,
+          competitive: [{ mapName: 'de_inferno', rank: 17 }],
+        },
+        skillRatings: {
+          aim: 92.1,
+          positioning: 61.4,
+          utility: 55.2,
+          clutch: 0.14,
+          opening: 0.03,
+          ctLeetify: 0.05,
+          tLeetify: 0.02,
+        },
       }),
       { persistent: true },
     );
@@ -69,6 +123,7 @@ describe('ImportRequestedListener', () => {
     leetify.getProfile.mockResolvedValue({
       ...profile,
       ranks: { leetify: 1.1, premier: null, faceit: null, faceit_elo: null },
+      rating: undefined,
     });
 
     await listener.handle(event);
@@ -78,10 +133,90 @@ describe('ImportRequestedListener', () => {
       faceit: null,
       faceitElo: null,
       leetify: 1.1,
+      wingman: null, renown: null, competitive: [],
+    });
+    expect(amqp.publish.mock.calls[0][2].skillRatings).toBeNull(); // e.g. private profile
+  });
+
+  describe('matches.imported', () => {
+    it('publishes the recent matches after profile.imported, with the same occurredAt', async () => {
+      leetify.getProfile.mockResolvedValue(profile);
+      leetify.getProfileMatches.mockResolvedValue([leetifyMatch('m1', 13, 7), leetifyMatch('m2', 5, 13)]);
+
+      await expect(listener.handle(event)).resolves.toBeUndefined();
+
+      expect(leetify.getProfileMatches).toHaveBeenCalledWith(event.steam64Id);
+      expect(amqp.publish).toHaveBeenCalledTimes(2);
+      const [profileCall, matchesCall] = amqp.publish.mock.calls;
+      expect(profileCall[1]).toBe(Events.ProfileImported);
+      expect(matchesCall[0]).toBe(EXCHANGE);
+      expect(matchesCall[1]).toBe(Events.MatchesImported);
+      expect(matchesCall[3]).toEqual({ persistent: true });
+      expect(matchesCall[2]).toEqual(
+        expect.objectContaining({
+          userId: event.userId,
+          occurredAt: profileCall[2].occurredAt,
+          matches: [
+            expect.objectContaining({ matchId: 'm1', mapName: 'de_inferno', outcome: 'win' }),
+            expect.objectContaining({ matchId: 'm2', outcome: 'loss' }),
+          ],
+        }),
+      );
+      expect(matchesCall[2].eventId).not.toBe(profileCall[2].eventId);
+    });
+
+    it('does not leak the Steam ID or player name in matches.imported', async () => {
+      leetify.getProfile.mockResolvedValue(profile);
+      leetify.getProfileMatches.mockResolvedValue([leetifyMatch('m1', 13, 7)]);
+
+      await listener.handle(event);
+
+      const published = JSON.stringify(amqp.publish.mock.calls[1][2]);
+      expect(published).not.toContain(event.steam64Id);
+      expect(published).not.toContain('s1mple');
+    });
+
+    it('skips matches it cannot map (no stats entry for this player)', async () => {
+      leetify.getProfile.mockResolvedValue(profile);
+      leetify.getProfileMatches.mockResolvedValue([
+        leetifyMatch('m1', 13, 7),
+        leetifyMatch('m2', 13, 7, '76561198000000000'),
+      ]);
+
+      await listener.handle(event);
+
+      expect(amqp.publish.mock.calls[1][2].matches).toHaveLength(1);
+      expect(amqp.publish.mock.calls[1][2].matches[0].matchId).toBe('m1');
+    });
+
+    it('publishes only profile.imported when the player has no matches', async () => {
+      leetify.getProfile.mockResolvedValue(profile);
+
+      await listener.handle(event);
+
+      expect(amqp.publish).toHaveBeenCalledTimes(1);
+      expect(amqp.publish.mock.calls[0][1]).toBe(Events.ProfileImported);
+    });
+
+    it('match list not found (404) → still imports the profile', async () => {
+      leetify.getProfile.mockResolvedValue(profile);
+      leetify.getProfileMatches.mockRejectedValue(new LeetifyNotFoundError('/v3/profile/matches'));
+
+      await expect(listener.handle(event)).resolves.toBeUndefined();
+      expect(amqp.publish).toHaveBeenCalledTimes(1);
+      expect(amqp.publish.mock.calls[0][1]).toBe(Events.ProfileImported);
     });
   });
 
   describe('failures', () => {
+    it('match list unavailable → throws before publishing anything (no half import)', async () => {
+      leetify.getProfile.mockResolvedValue(profile);
+      leetify.getProfileMatches.mockRejectedValue(new LeetifyUnavailableError('429 after 3 attempts'));
+
+      await expect(listener.handle(event)).rejects.toBeInstanceOf(LeetifyUnavailableError);
+      expect(amqp.publish).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['steam64Id too short', { ...event, steam64Id: '123' }],
       ['steam64Id not digits', { ...event, steam64Id: '7656119803420227x' }],

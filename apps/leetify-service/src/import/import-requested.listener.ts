@@ -5,28 +5,35 @@ import {
   DEAD_LETTER_EXCHANGE,
   EXCHANGE,
   Events,
+  type ImportedMatch,
   type ImportRequestedEvent,
+  type MatchesImportedEvent,
   type ProfileImportedEvent,
 } from 'contracts';
 import { LeetifyNotFoundError } from '../leetify/leetify.errors.js';
-import { toPlayerRanks } from '../leetify/leetify.mapper.js';
+import { toImportedMatch, toPlayerRanks, toSkillRatings } from '../leetify/leetify.mapper.js';
 import { LeetifyService } from '../leetify/leetify.service.js';
+import type { LeetifyMatch, LeetifyProfile } from '../leetify/leetify.types.js';
 
 /** A Steam64 ID is exactly 17 digits. */
 const STEAM64_ID = /^\d{17}$/;
 
 /**
- * Handles `import.requested`: fetch the player's Leetify profile (through the Redis cache)
- * and publish `profile.imported`.
+ * Handles `import.requested`: fetch the player's Leetify profile and recent matches
+ * (through the Redis cache), then publish `profile.imported` and `matches.imported`.
+ *
+ * Both are fetched BEFORE anything is published, so a Leetify failure halfway never
+ * leaves consumers with only half an import.
  *
  * Outcomes (manual ack, AGENTS.md rules 5–6):
  * - success                     → publish, then ack (return)
  * - invalid message             → Nack(false): straight to the dead-letter queue, retrying can't fix it
  * - player not on Leetify (404) → ack: nothing to import, retrying can't fix it
+ * - no match list (404)         → publish the profile only
  * - Leetify unavailable / other → throw → nack → dead-letter queue (the client already retried)
  *
- * Idempotent: handling the same event twice only publishes the same profile again,
- * and consumers of `profile.imported` overwrite by userId.
+ * Idempotent: handling the same event twice only publishes the same data again.
+ * Consumers overwrite profiles by userId and skip matches they already stored.
  */
 @Injectable()
 export class ImportRequestedListener {
@@ -50,7 +57,7 @@ export class ImportRequestedListener {
       return new Nack(false);
     }
 
-    let profile;
+    let profile: LeetifyProfile;
     try {
       profile = await this.leetify.getProfile(event.steam64Id);
     } catch (error) {
@@ -60,18 +67,49 @@ export class ImportRequestedListener {
       }
       throw error; // → nack → dead-letter queue
     }
+    const matches = await this.fetchMatches(event.steam64Id); // throws → nack → dead-letter queue
 
-    const imported: ProfileImportedEvent = {
+    const occurredAt = new Date().toISOString();
+    const profileImported: ProfileImportedEvent = {
       eventId: randomUUID(),
-      occurredAt: new Date().toISOString(),
+      occurredAt,
       userId: event.userId,
       winrate: profile.winrate,
       totalMatches: profile.total_matches,
       ranks: toPlayerRanks(profile.ranks),
+      skillRatings: toSkillRatings(profile.rating),
     };
     // Publish before returning: if publishing fails, the handler throws and the
     // incoming message is not acked as done.
-    await this.amqp.publish(EXCHANGE, Events.ProfileImported, imported, { persistent: true });
-    this.logger.log(`Import ${event.eventId}: published profile.imported`);
+    await this.amqp.publish(EXCHANGE, Events.ProfileImported, profileImported, { persistent: true });
+
+    if (matches.length > 0) {
+      const matchesImported: MatchesImportedEvent = {
+        eventId: randomUUID(),
+        occurredAt,
+        userId: event.userId,
+        matches,
+      };
+      await this.amqp.publish(EXCHANGE, Events.MatchesImported, matchesImported, { persistent: true });
+    }
+    this.logger.log(`Import ${event.eventId}: published profile.imported and ${matches.length} match(es)`);
+  }
+
+  /**
+   * The player's recent matches, mapped to our contract shape. Matches that can't be
+   * described for this player (missing stats or team score) are skipped.
+   * 404 = Leetify has no match list for the player → no matches, the profile is still imported.
+   */
+  private async fetchMatches(steam64Id: string): Promise<ImportedMatch[]> {
+    let raw: LeetifyMatch[];
+    try {
+      raw = await this.leetify.getProfileMatches(steam64Id);
+    } catch (error) {
+      if (error instanceof LeetifyNotFoundError) return [];
+      throw error;
+    }
+    return raw
+      .map((match) => toImportedMatch(match, steam64Id))
+      .filter((match): match is ImportedMatch => match !== null);
   }
 }

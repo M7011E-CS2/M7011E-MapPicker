@@ -11,10 +11,13 @@ const BASE_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 10_000;
 /** Status codes worth retrying: rate limited, or a temporary server/gateway problem. */
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+/** Leetify rejected our API key: a configuration problem, retrying will not help. */
+const AUTH_FAILED_STATUSES = new Set([401, 403]);
 
 /**
  * Thin HTTP client for the Leetify public API.
- * Used without an API key for now (allowed by Leetify, but with stricter rate limits).
+ * Every request is signed with our API key (LEETIFY_API_KEY): Leetify rejects requests without one.
+ * Limits per key: 60 requests/minute and 10,000/day (429 + Retry-After when exceeded).
  * Caching is not done here; callers wrap this client with the Redis cache.
  */
 @Injectable()
@@ -22,9 +25,11 @@ export class LeetifyClient {
   private readonly logger = new Logger(LeetifyClient.name);
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
+  private readonly apiKey: string;
 
   constructor(config: ConfigService) {
     this.baseUrl = config.getOrThrow<string>('LEETIFY_BASE_URL'); // fail fast if missing
+    this.apiKey = config.getOrThrow<string>('LEETIFY_API_KEY'); // never logged
     this.timeoutMs = Number(config.get<string>('LEETIFY_TIMEOUT_MS', '5000'));
   }
 
@@ -44,6 +49,7 @@ export class LeetifyClient {
    * GET with timeout and retry/backoff.
    * - 2xx → parsed JSON
    * - 404 → LeetifyNotFoundError (no retry, it will not change)
+   * - 401 / 403 → LeetifyUnavailableError (no retry), logged as an API key problem
    * - 429 / 502 / 503 / 504 / network error / timeout → retry, then LeetifyUnavailableError
    * - any other status → LeetifyUnavailableError (no retry)
    */
@@ -56,7 +62,7 @@ export class LeetifyClient {
       let response: Response;
       try {
         response = await fetch(url, {
-          headers: { Accept: 'application/json' },
+          headers: { Accept: 'application/json', Authorization: `Bearer ${this.apiKey}` },
           signal: AbortSignal.timeout(this.timeoutMs),
         });
       } catch (error) {
@@ -74,6 +80,10 @@ export class LeetifyClient {
       }
       if (response.status === 404) {
         throw new LeetifyNotFoundError(path);
+      }
+      if (AUTH_FAILED_STATUSES.has(response.status)) {
+        this.logger.error(`Leetify rejected the API key (${response.status}): check LEETIFY_API_KEY`);
+        throw new LeetifyUnavailableError(`Leetify ${path} returned ${response.status} (API key rejected)`);
       }
       if (!RETRYABLE_STATUSES.has(response.status)) {
         throw new LeetifyUnavailableError(`Leetify ${path} returned ${response.status}`);

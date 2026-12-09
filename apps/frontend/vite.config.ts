@@ -14,6 +14,12 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api\/users/, '') || '/',
       },
+      // /api/stats/me/maps -> stats-service /me/maps
+      '/api/stats': {
+        target: process.env.STATS_SERVICE_URL ?? 'http://localhost:3003',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/stats/, '') || '/',
+      },
       // TODO(demo): demo-only route for the Leetify lookup, remove when the import flow is redone.
       // /api/leetify/players/<id>/profile -> leetify-service /players/<id>/profile
       '/api/leetify': {

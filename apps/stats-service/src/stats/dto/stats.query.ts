@@ -1,0 +1,35 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsDate, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+
+/** GET /me/history?from=&to= */
+export class HistoryQueryDto {
+  @ApiPropertyOptional({ type: String, format: 'date-time', description: 'Only snapshots at or after this time' })
+  @IsOptional()
+  @Type(() => Date)
+  @IsDate()
+  from?: Date;
+
+  @ApiPropertyOptional({ type: String, format: 'date-time', description: 'Only snapshots at or before this time' })
+  @IsOptional()
+  @Type(() => Date)
+  @IsDate()
+  to?: Date;
+}
+
+/** GET /me/matches?map=&limit= */
+export class MatchesQueryDto {
+  @ApiPropertyOptional({ example: 'de_inferno', description: 'Only matches on this map' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  map?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit: number = 50;
+}

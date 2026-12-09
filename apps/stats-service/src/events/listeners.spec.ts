@@ -1,0 +1,191 @@
+import { Nack } from '@golevelup/nestjs-rabbitmq';
+import type { ImportedMatch, MatchesImportedEvent, ProfileImportedEvent, UserDeletedEvent } from 'contracts';
+import type { StatsService } from '../stats/stats.service.js';
+import { MatchesImportedListener } from './matches-imported.listener.js';
+import { ProfileImportedListener } from './profile-imported.listener.js';
+import { UserDeletedListener } from './user-deleted.listener.js';
+
+const USER_ID = 'b6f1c7e2-0000-4000-8000-000000000001';
+
+const profileEvent: ProfileImportedEvent = {
+  eventId: 'evt-1',
+  occurredAt: '2026-12-08T12:00:00.000Z',
+  userId: USER_ID,
+  winrate: 0.4333,
+  totalMatches: 3662,
+  ranks: { premier: 26235, faceit: 10, faceitElo: 3555, leetify: 2.68 },
+};
+
+const match: ImportedMatch = {
+  matchId: 'm1',
+  finishedAt: '2026-12-01T20:15:00.000Z',
+  mapName: 'de_inferno',
+  dataSource: 'matchmaking',
+  outcome: 'win',
+  roundsWon: 13,
+  roundsLost: 7,
+  kills: 24,
+  deaths: 15,
+  leetifyRating: 0.0712,
+};
+
+const matchesEvent: MatchesImportedEvent = {
+  eventId: 'evt-2',
+  occurredAt: '2026-12-08T12:00:00.000Z',
+  userId: USER_ID,
+  matches: [match],
+};
+
+/** Expect "send to the dead-letter queue, don't retry" and no database call. */
+function expectDeadLettered(result: unknown, dbCall: ReturnType<typeof vi.fn>) {
+  expect(result).toBeInstanceOf(Nack);
+  expect((result as Nack).requeue).toBe(false);
+  expect(dbCall).not.toHaveBeenCalled();
+}
+
+describe('event listeners', () => {
+  let stats: {
+    upsertProfile: ReturnType<typeof vi.fn>;
+    addMatches: ReturnType<typeof vi.fn>;
+    deleteUser: ReturnType<typeof vi.fn>;
+  };
+
+  beforeEach(() => {
+    stats = {
+      upsertProfile: vi.fn().mockResolvedValue(true),
+      addMatches: vi.fn().mockResolvedValue(undefined),
+      deleteUser: vi.fn().mockResolvedValue(undefined),
+    };
+  });
+
+  describe('ProfileImportedListener', () => {
+    const listener = () => new ProfileImportedListener(stats as unknown as StatsService);
+
+    it('stores the profile and acks', async () => {
+      await expect(listener().handle(profileEvent)).resolves.toBeUndefined();
+      expect(stats.upsertProfile).toHaveBeenCalledWith(profileEvent);
+    });
+
+    it('acks an older event that changed nothing (out-of-order delivery)', async () => {
+      stats.upsertProfile.mockResolvedValue(false);
+      await expect(listener().handle(profileEvent)).resolves.toBeUndefined();
+    });
+
+    it('keeps null ranks (player without Premier/FACEIT)', async () => {
+      const event = { ...profileEvent, ranks: { premier: null, faceit: null, faceitElo: null, leetify: 1.1 } };
+      await expect(listener().handle(event)).resolves.toBeUndefined();
+      expect(stats.upsertProfile).toHaveBeenCalledWith(event);
+    });
+
+    it('accepts the new optional fields (ranks per map, skill ratings)', async () => {
+      const event = {
+        ...profileEvent,
+        ranks: { ...profileEvent.ranks, wingman: 18, renown: null, competitive: [{ mapName: 'de_inferno', rank: 17 }] },
+        skillRatings: { aim: 92.1, positioning: 61.4, utility: 55.2, clutch: 0.14, opening: null, ctLeetify: 0.05, tLeetify: 0.02 },
+      };
+      await expect(listener().handle(event)).resolves.toBeUndefined();
+      expect(stats.upsertProfile).toHaveBeenCalledWith(event);
+    });
+
+    it('accepts skillRatings: null (Leetify sent none)', async () => {
+      await expect(listener().handle({ ...profileEvent, skillRatings: null })).resolves.toBeUndefined();
+    });
+
+    it.each([
+      ['not an object', 'hello'],
+      ['null', null],
+      ['userId not a UUID', { ...profileEvent, userId: '76561198034202275' }],
+      ['winrate above 1', { ...profileEvent, winrate: 43.33 }],
+      ['totalMatches negative', { ...profileEvent, totalMatches: -1 }],
+      ['ranks missing', { ...profileEvent, ranks: undefined }],
+      ['rank not a number', { ...profileEvent, ranks: { ...profileEvent.ranks, premier: '26235' } }],
+      ['occurredAt not a date', { ...profileEvent, occurredAt: 'yesterday' }],
+      ['eventId missing (key of the history)', { ...profileEvent, eventId: undefined }],
+      ['eventId too long for the column', { ...profileEvent, eventId: 'x'.repeat(65) }],
+      ['wingman not a number', { ...profileEvent, ranks: { ...profileEvent.ranks, wingman: '18' } }],
+      ['competitive not an array', { ...profileEvent, ranks: { ...profileEvent.ranks, competitive: 'de_inferno' } }],
+      ['competitive rank without a map', { ...profileEvent, ranks: { ...profileEvent.ranks, competitive: [{ rank: 17 }] } }],
+      ['skillRatings not an object', { ...profileEvent, skillRatings: 'high' }],
+      ['skill rating not a number', { ...profileEvent, skillRatings: { aim: 'high' } }],
+    ])('invalid message (%s) → dead-letter', async (_, bad) => {
+      expectDeadLettered(await listener().handle(bad), stats.upsertProfile);
+    });
+
+    it('database error → throws so the message goes to the dead-letter queue', async () => {
+      stats.upsertProfile.mockRejectedValue(new Error('connection refused'));
+      await expect(listener().handle(profileEvent)).rejects.toThrow('connection refused');
+    });
+  });
+
+  describe('MatchesImportedListener', () => {
+    const listener = () => new MatchesImportedListener(stats as unknown as StatsService);
+
+    it('stores the matches and acks', async () => {
+      await expect(listener().handle(matchesEvent)).resolves.toBeUndefined();
+      expect(stats.addMatches).toHaveBeenCalledWith(USER_ID, [match]);
+    });
+
+    it('accepts the new optional per-match fields', async () => {
+      const detailed = {
+        ...match,
+        assists: 6,
+        headshotKills: 11,
+        totalDamage: 2410,
+        damagePerRound: 120.5,
+        roundsSurvived: 9,
+        mvps: 4,
+        multi3k: 2,
+        multi4k: 1,
+        multi5k: 0,
+        ctLeetifyRating: null,
+        tLeetifyRating: 0.062,
+      };
+      await expect(listener().handle({ ...matchesEvent, matches: [detailed] })).resolves.toBeUndefined();
+      expect(stats.addMatches).toHaveBeenCalledWith(USER_ID, [detailed]);
+    });
+
+    it('accepts an empty match list', async () => {
+      await expect(listener().handle({ ...matchesEvent, matches: [] })).resolves.toBeUndefined();
+    });
+
+    it.each([
+      ['userId missing', { ...matchesEvent, userId: undefined }],
+      ['matches not an array', { ...matchesEvent, matches: 'm1' }],
+      ['unknown outcome', { ...matchesEvent, matches: [{ ...match, outcome: 'draw' }] }],
+      ['map name too long for the column', { ...matchesEvent, matches: [{ ...match, mapName: 'x'.repeat(33) }] }],
+      ['kills not a whole number', { ...matchesEvent, matches: [{ ...match, kills: 2.5 }] }],
+      ['rating not a number', { ...matchesEvent, matches: [{ ...match, leetifyRating: 'NaN' }] }],
+      ['one bad match among good ones', { ...matchesEvent, matches: [match, { ...match, matchId: '' }] }],
+      ['assists negative', { ...matchesEvent, matches: [{ ...match, assists: -1 }] }],
+      ['damage per round not a number', { ...matchesEvent, matches: [{ ...match, damagePerRound: '120' }] }],
+      ['CT rating not a number', { ...matchesEvent, matches: [{ ...match, ctLeetifyRating: 'high' }] }],
+      ['more matches than one event may carry', { ...matchesEvent, matches: Array.from({ length: 1001 }, () => match) }],
+    ])('invalid message (%s) → dead-letter, nothing stored', async (_, bad) => {
+      expectDeadLettered(await listener().handle(bad), stats.addMatches);
+    });
+
+    it('database error → throws so the message goes to the dead-letter queue', async () => {
+      stats.addMatches.mockRejectedValue(new Error('connection refused'));
+      await expect(listener().handle(matchesEvent)).rejects.toThrow('connection refused');
+    });
+  });
+
+  describe('UserDeletedListener', () => {
+    const listener = () => new UserDeletedListener(stats as unknown as StatsService);
+    const event: UserDeletedEvent = { eventId: 'evt-3', occurredAt: '2026-12-08T12:00:00.000Z', userId: USER_ID };
+
+    it("deletes the user's stats and acks", async () => {
+      await expect(listener().handle(event)).resolves.toBeUndefined();
+      expect(stats.deleteUser).toHaveBeenCalledWith(USER_ID);
+    });
+
+    it('invalid userId → dead-letter', async () => {
+      expectDeadLettered(await listener().handle({ ...event, userId: 'not-a-uuid' }), stats.deleteUser);
+    });
+
+    it('database error → throws so the deletion is retried from the dead-letter queue, not lost', async () => {
+      stats.deleteUser.mockRejectedValue(new Error('connection refused'));
+      await expect(listener().handle(event)).rejects.toThrow('connection refused');
+    });
+  });
+});

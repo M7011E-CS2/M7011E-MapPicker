@@ -37,6 +37,7 @@ describe('leetify-service (e2e)', () => {
   beforeEach(async () => {
     // Required config. A fake host: e2e tests must never call the real Leetify API.
     process.env.LEETIFY_BASE_URL = 'https://leetify.test';
+    process.env.LEETIFY_API_KEY = 'test-api-key';
     process.env.REDIS_URL = 'redis://redis.test:6379';
 
     // Leetify is mocked at the fetch level, so the whole chain
@@ -102,7 +103,7 @@ describe('leetify-service (e2e)', () => {
           name: 's1mple',
           winrate: 0.4333,
           totalMatches: 3662,
-          ranks: { premier: 26235, faceit: 10, faceitElo: 3555, leetify: 2.68 },
+          ranks: { premier: 26235, faceit: 10, faceitElo: 3555, leetify: 2.68, wingman: null, renown: null, competitive: [] },
         });
       expect(redis.set).toHaveBeenCalledWith(`leetify:profile:${STEAM_ID}`, expect.any(String), 'EX', 600);
     });

@@ -1,0 +1,326 @@
+import { Injectable } from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import type { ImportedMatch, ProfileImportedEvent } from 'contracts';
+import { DataSource, Repository } from 'typeorm';
+import { CompetitiveRank } from './competitive-rank.entity.js';
+import { PlayerMatch } from './player-match.entity.js';
+import { PlayerProfile } from './player-profile.entity.js';
+import { ProfileSnapshot } from './profile-snapshot.entity.js';
+
+/** One row of the per-map query. */
+export interface MapStats {
+  mapName: string;
+  matches: number;
+  wins: number;
+  losses: number;
+  ties: number;
+  /** wins / matches, computed by MapPick from the match outcomes (not a Leetify score). */
+  winrate: number;
+  kills: number;
+  deaths: number;
+  /**
+   * headshot kills / kills and damage / rounds, computed by MapPick from raw counts.
+   * Only matches that have those counts are included (older imports don't); null if none do.
+   */
+  headshotPercentage: number | null;
+  averageDamagePerRound: number | null;
+  multi3k: number;
+  multi4k: number;
+  multi5k: number;
+  lastPlayedAt: Date;
+}
+
+/** The profile with its per-map Competitive ranks. */
+export interface ProfileWithRanks {
+  profile: PlayerProfile;
+  competitiveRanks: CompetitiveRank[];
+}
+
+/** Filters for the history and match lists. */
+export interface HistoryQuery {
+  from?: Date;
+  to?: Date;
+}
+export interface MatchQuery {
+  map?: string;
+  limit: number;
+}
+
+/** Profile columns shared by player_profiles and profile_snapshots, in parameter order. */
+const PROFILE_COLUMNS = [
+  'winrate',
+  'total_matches',
+  'rank_premier',
+  'rank_faceit',
+  'rank_faceit_elo',
+  'rank_leetify',
+  'rank_wingman',
+  'rank_renown',
+  'rating_aim',
+  'rating_positioning',
+  'rating_utility',
+  'rating_clutch',
+  'rating_opening',
+  'rating_ct_leetify',
+  'rating_t_leetify',
+] as const;
+
+/** player_matches columns written by addMatches, in parameter order. */
+const MATCH_COLUMNS = [
+  'user_id',
+  'match_id',
+  'finished_at',
+  'map_name',
+  'data_source',
+  'outcome',
+  'rounds_won',
+  'rounds_lost',
+  'kills',
+  'deaths',
+  'leetify_rating',
+  'assists',
+  'headshot_kills',
+  'total_damage',
+  'damage_per_round',
+  'rounds_survived',
+  'mvps',
+  'multi3k',
+  'multi4k',
+  'multi5k',
+  'ct_leetify_rating',
+  't_leetify_rating',
+] as const;
+/** The columns added later: a re-import fills them in on matches stored before they existed. */
+const MATCH_DETAIL_COLUMNS = MATCH_COLUMNS.slice(MATCH_COLUMNS.indexOf('assists'));
+
+/** `$from, $from+1, …` for `count` values. Only placeholders are built here, never values. */
+function placeholders(from: number, count: number): string {
+  return Array.from({ length: count }, (_, i) => `$${from + i}`).join(', ');
+}
+
+/**
+ * All database access for stats-service. Every query is parameterized ($1, $2, …):
+ * values are never concatenated into SQL (AGENTS.md security rules).
+ */
+@Injectable()
+export class StatsService {
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    @InjectRepository(PlayerProfile) private readonly profiles: Repository<PlayerProfile>,
+    @InjectRepository(PlayerMatch) private readonly matches: Repository<PlayerMatch>,
+    @InjectRepository(CompetitiveRank) private readonly competitiveRanks: Repository<CompetitiveRank>,
+    @InjectRepository(ProfileSnapshot) private readonly snapshots: Repository<ProfileSnapshot>,
+  ) {}
+
+  /**
+   * Store a profile.imported event, in one transaction:
+   * 1. Always add it to the history (profile_snapshots). A duplicate event adds nothing
+   *    (event_id is the key); an out-of-order event just lands at its own time.
+   * 2. Upsert player_profiles, but only with NEWER data: the WHERE on the conflict update skips
+   *    events older than the stored one.
+   * 3. Only if the profile changed: replace the per-map Competitive ranks.
+   * Returns false when the event was older and the latest profile did not change.
+   */
+  async upsertProfile(event: ProfileImportedEvent): Promise<boolean> {
+    const values = this.profileValues(event);
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query(
+        `INSERT INTO profile_snapshots (event_id, user_id, taken_at, ${PROFILE_COLUMNS.join(', ')})
+         VALUES ($1, $2, $3, ${placeholders(4, PROFILE_COLUMNS.length)})
+         ON CONFLICT (event_id) DO NOTHING`,
+        [event.eventId, event.userId, event.occurredAt, ...values],
+      );
+
+      const updated: unknown[] = await manager.query(
+        `INSERT INTO player_profiles (user_id, source_occurred_at, updated_at, ${PROFILE_COLUMNS.join(', ')})
+         VALUES ($1, $2, now(), ${placeholders(3, PROFILE_COLUMNS.length)})
+         ON CONFLICT (user_id) DO UPDATE SET
+           ${PROFILE_COLUMNS.map((c) => `${c} = EXCLUDED.${c}`).join(',\n           ')},
+           source_occurred_at = EXCLUDED.source_occurred_at,
+           updated_at         = now()
+         WHERE player_profiles.source_occurred_at < EXCLUDED.source_occurred_at
+         RETURNING user_id`,
+        [event.userId, event.occurredAt, ...values],
+      );
+      if (updated.length === 0) return false;
+
+      // The newest profile is the truth: its list replaces the old one (absent = no ranks).
+      await manager.delete(CompetitiveRank, { userId: event.userId });
+      const ranks = event.ranks.competitive ?? [];
+      if (ranks.length > 0) {
+        await manager.insert(
+          CompetitiveRank,
+          ranks.map((r) => ({ userId: event.userId, mapName: r.mapName, rank: r.rank })),
+        );
+      }
+      return true;
+    });
+  }
+
+  /** The event's values in PROFILE_COLUMNS order. Missing optional fields are stored as null. */
+  private profileValues(event: ProfileImportedEvent): Array<number | null> {
+    const r = event.skillRatings ?? null;
+    return [
+      event.winrate,
+      event.totalMatches,
+      event.ranks.premier,
+      event.ranks.faceit,
+      event.ranks.faceitElo,
+      event.ranks.leetify,
+      event.ranks.wingman ?? null,
+      event.ranks.renown ?? null,
+      r?.aim ?? null,
+      r?.positioning ?? null,
+      r?.utility ?? null,
+      r?.clutch ?? null,
+      r?.opening ?? null,
+      r?.ctLeetify ?? null,
+      r?.tLeetify ?? null,
+    ];
+  }
+
+  /**
+   * Store the user's matches in one statement. A match already stored keeps its row: a finished
+   * match never changes, so the same event can be handled twice. Only the detail columns are
+   * updated, and only where they are still null (COALESCE), so a re-import fills in matches
+   * stored before those columns existed and never blanks out values.
+   */
+  async addMatches(userId: string, matches: ImportedMatch[]): Promise<void> {
+    // Postgres refuses ON CONFLICT DO UPDATE on the same row twice in one statement,
+    // so a match listed twice in the event is stored once.
+    const unique = [...new Map(matches.map((m) => [m.matchId, m])).values()];
+    if (unique.length === 0) return;
+    const params: unknown[] = [];
+    const rows = unique.map((m) => {
+      const start = params.length + 1;
+      params.push(
+        userId,
+        m.matchId,
+        m.finishedAt,
+        m.mapName,
+        m.dataSource,
+        m.outcome,
+        m.roundsWon,
+        m.roundsLost,
+        m.kills,
+        m.deaths,
+        m.leetifyRating,
+        m.assists ?? null,
+        m.headshotKills ?? null,
+        m.totalDamage ?? null,
+        m.damagePerRound ?? null,
+        m.roundsSurvived ?? null,
+        m.mvps ?? null,
+        m.multi3k ?? null,
+        m.multi4k ?? null,
+        m.multi5k ?? null,
+        m.ctLeetifyRating ?? null,
+        m.tLeetifyRating ?? null,
+      );
+      return `(${placeholders(start, MATCH_COLUMNS.length)})`;
+    });
+    await this.dataSource.query(
+      `INSERT INTO player_matches (${MATCH_COLUMNS.join(', ')})
+       VALUES ${rows.join(',\n              ')}
+       ON CONFLICT (user_id, match_id) DO UPDATE SET
+         ${MATCH_DETAIL_COLUMNS.map((c) => `${c} = COALESCE(player_matches.${c}, EXCLUDED.${c})`).join(',\n         ')}`,
+      params,
+    );
+  }
+
+  async findProfile(userId: string): Promise<ProfileWithRanks | null> {
+    const profile = await this.profiles.findOneBy({ userId });
+    if (!profile) return null;
+    const competitiveRanks = await this.competitiveRanks.find({ where: { userId }, order: { mapName: 'ASC' } });
+    return { profile, competitiveRanks };
+  }
+
+  /** The user's profile snapshots in time order, optionally within [from, to]. */
+  history(userId: string, { from, to }: HistoryQuery): Promise<ProfileSnapshot[]> {
+    const query = this.snapshots
+      .createQueryBuilder('s')
+      .where('s.user_id = :userId', { userId })
+      .orderBy('s.taken_at', 'ASC');
+    if (from) query.andWhere('s.taken_at >= :from', { from });
+    if (to) query.andWhere('s.taken_at <= :to', { to });
+    return query.getMany();
+  }
+
+  /** The user's matches, newest first, optionally on one map. */
+  listMatches(userId: string, { map, limit }: MatchQuery): Promise<PlayerMatch[]> {
+    return this.matches.find({
+      where: map ? { userId, mapName: map } : { userId },
+      order: { finishedAt: 'DESC' },
+      take: limit,
+    });
+  }
+
+  /** Per-map totals for one user, most played map first. Empty array if no matches. */
+  async mapStats(userId: string): Promise<MapStats[]> {
+    const rows: Array<{
+      map_name: string;
+      matches: number;
+      wins: number;
+      losses: number;
+      ties: number;
+      kills: number;
+      deaths: number;
+      detail_kills: number | null;
+      headshot_kills: number | null;
+      total_damage: number | null;
+      damage_rounds: number | null;
+      multi3k: number;
+      multi4k: number;
+      multi5k: number;
+      last_played_at: Date;
+    }> = await this.dataSource.query(
+      `SELECT map_name,
+              COUNT(*)::int                                  AS matches,
+              COUNT(*) FILTER (WHERE outcome = 'win')::int   AS wins,
+              COUNT(*) FILTER (WHERE outcome = 'loss')::int  AS losses,
+              COUNT(*) FILTER (WHERE outcome = 'tie')::int   AS ties,
+              SUM(kills)::int                                AS kills,
+              SUM(deaths)::int                               AS deaths,
+              -- Only matches that have the detail counts, so old imports don't skew the ratios.
+              SUM(kills) FILTER (WHERE headshot_kills IS NOT NULL)::int                AS detail_kills,
+              SUM(headshot_kills)::int                                                 AS headshot_kills,
+              SUM(total_damage)::int                                                   AS total_damage,
+              SUM(rounds_won + rounds_lost) FILTER (WHERE total_damage IS NOT NULL)::int AS damage_rounds,
+              COALESCE(SUM(multi3k), 0)::int                 AS multi3k,
+              COALESCE(SUM(multi4k), 0)::int                 AS multi4k,
+              COALESCE(SUM(multi5k), 0)::int                 AS multi5k,
+              MAX(finished_at)                               AS last_played_at
+         FROM player_matches
+        WHERE user_id = $1
+        GROUP BY map_name
+        ORDER BY matches DESC, map_name`,
+      [userId],
+    );
+    return rows.map((r) => ({
+      mapName: r.map_name,
+      matches: r.matches,
+      wins: r.wins,
+      losses: r.losses,
+      ties: r.ties,
+      winrate: r.matches === 0 ? 0 : r.wins / r.matches,
+      kills: r.kills,
+      deaths: r.deaths,
+      headshotPercentage: r.detail_kills ? (r.headshot_kills ?? 0) / r.detail_kills : null,
+      averageDamagePerRound: r.damage_rounds ? (r.total_damage ?? 0) / r.damage_rounds : null,
+      multi3k: r.multi3k,
+      multi4k: r.multi4k,
+      multi5k: r.multi5k,
+      lastPlayedAt: r.last_played_at,
+    }));
+  }
+
+  /** GDPR (AGENTS.md rule 10): remove everything stored about the user, in one transaction. */
+  async deleteUser(userId: string): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      await manager.delete(PlayerMatch, { userId });
+      await manager.delete(ProfileSnapshot, { userId });
+      await manager.delete(CompetitiveRank, { userId }); // also cascades from the profile
+      await manager.delete(PlayerProfile, { userId });
+    });
+  }
+}
