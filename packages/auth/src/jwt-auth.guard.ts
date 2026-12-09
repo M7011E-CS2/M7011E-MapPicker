@@ -22,7 +22,14 @@ import type { AuthUser } from './auth-user.js';
  *
  * - valid token   → request.user = { userId: sub, roles }, route runs
  * - @Public()     → route runs without a token
+ * - RabbitMQ message → runs (see below)
  * - anything else → 401
+ *
+ * RabbitMQ: @golevelup/nestjs-rabbitmq runs global guards on every message handler too.
+ * A message has no HTTP request or token; it comes from another service over the internal
+ * broker, and each listener validates its payload itself. So messages are let through.
+ * Only the 'rmq' context is exempt: any other non-HTTP context (e.g. a future WebSocket
+ * gateway) still goes through the token check and fails closed.
  *
  * Config (environment):
  *   KEYCLOAK_ISSUER    required, e.g. https://keycloak.example.com/realms/mappick
@@ -44,6 +51,8 @@ export class JwtAuthGuard implements CanActivate {
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    if (context.getType<string>() === RABBITMQ_CONTEXT) return true;
+
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),
@@ -75,6 +84,9 @@ export class JwtAuthGuard implements CanActivate {
     return true;
   }
 }
+
+/** ExecutionContext type that @golevelup/nestjs-rabbitmq gives message handlers. */
+const RABBITMQ_CONTEXT = 'rmq';
 
 /** "Bearer abc" → "abc". Anything else → null. */
 function bearerToken(header: unknown): string | null {

@@ -46,11 +46,12 @@ function makeGuard(config: Record<string, string> = {}, isPublic = false) {
   return new JwtAuthGuard(keySet, reflector, configService);
 }
 
-function contextWith(authorization?: string) {
+function contextWith(authorization?: string, type = 'http') {
   const request: { headers: Record<string, unknown>; user?: AuthUser } = {
     headers: authorization === undefined ? {} : { authorization },
   };
   const context = {
+    getType: () => type,
     getHandler: () => undefined,
     getClass: () => undefined,
     switchToHttp: () => ({ getRequest: () => request }),
@@ -77,6 +78,16 @@ describe('JwtAuthGuard', () => {
   it('lets @Public() routes through without a token', async () => {
     const { context } = contextWith(undefined);
     await expect(makeGuard({}, true).canActivate(context)).resolves.toBe(true);
+  });
+
+  it('lets RabbitMQ message handlers through (no HTTP request or token there)', async () => {
+    const context = { getType: () => 'rmq' } as unknown as ExecutionContext;
+    await expect(makeGuard().canActivate(context)).resolves.toBe(true);
+  });
+
+  it('still requires a token in any other non-HTTP context (fails closed)', async () => {
+    const { context } = contextWith(undefined, 'ws');
+    await expect(makeGuard().canActivate(context)).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
   it('fails fast when KEYCLOAK_ISSUER is not configured', () => {
