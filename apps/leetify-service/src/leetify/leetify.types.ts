@@ -14,7 +14,19 @@ export interface LeetifyProfile {
   winrate: number;
   total_matches: number;
   ranks: LeetifyRanks;
+  rating?: LeetifyRating; // may be missing (e.g. private profile)
   recent_matches: LeetifyRecentMatch[];
+}
+
+/** Leetify's profile ratings, each on Leetify's own scale. Never rescale. */
+export interface LeetifyRating {
+  aim?: number | null;
+  positioning?: number | null;
+  utility?: number | null;
+  clutch?: number | null;
+  opening?: number | null;
+  ct_leetify?: number | null;
+  t_leetify?: number | null;
 }
 
 /**
@@ -26,6 +38,14 @@ export interface LeetifyRanks {
   premier: number | null; // CS2 Premier rating, e.g. 26235
   faceit: number | null; // FACEIT level 1–10
   faceit_elo: number | null; // FACEIT Elo, e.g. 3555
+  wingman?: number | null;
+  renown?: number | null;
+  competitive?: LeetifyCompetitiveRank[]; // per map
+}
+
+export interface LeetifyCompetitiveRank {
+  map_name: string;
+  rank: number;
 }
 
 export interface LeetifyRecentMatch {
@@ -65,4 +85,16 @@ export interface LeetifyPlayerStats {
   total_kills: number;
   total_deaths: number;
   leetify_rating: number;
+  // Optional in our type: we never fail an import because Leetify left one out.
+  total_assists?: number;
+  total_hs_kills?: number;
+  total_damage?: number;
+  dpr?: number;
+  rounds_survived?: number;
+  mvps?: number;
+  multi3k?: number;
+  multi4k?: number;
+  multi5k?: number;
+  ct_leetify_rating?: number | null;
+  t_leetify_rating?: number | null;
 }

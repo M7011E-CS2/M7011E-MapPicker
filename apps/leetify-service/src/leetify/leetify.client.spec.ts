@@ -4,6 +4,7 @@ import { LeetifyNotFoundError, LeetifyUnavailableError } from './leetify.errors.
 
 const BASE_URL = 'https://leetify.test';
 const STEAM_ID = '76561198000000001';
+const API_KEY = 'test-api-key';
 
 /** Builds a fetch Response with a JSON body. */
 function jsonResponse(status: number, body: unknown = {}, headers: Record<string, string> = {}) {
@@ -19,7 +20,11 @@ describe('LeetifyClient', () => {
   let sleepSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    const config = new ConfigService({ LEETIFY_BASE_URL: BASE_URL, LEETIFY_TIMEOUT_MS: '1000' });
+    const config = new ConfigService({
+      LEETIFY_BASE_URL: BASE_URL,
+      LEETIFY_API_KEY: API_KEY,
+      LEETIFY_TIMEOUT_MS: '1000',
+    });
     client = new LeetifyClient(config);
 
     // Never call the real Leetify API from tests (AGENTS.md).
@@ -36,7 +41,11 @@ describe('LeetifyClient', () => {
   });
 
   it('throws at startup when LEETIFY_BASE_URL is missing', () => {
-    expect(() => new LeetifyClient(new ConfigService({}))).toThrow();
+    expect(() => new LeetifyClient(new ConfigService({ LEETIFY_API_KEY: API_KEY }))).toThrow();
+  });
+
+  it('throws at startup when LEETIFY_API_KEY is missing', () => {
+    expect(() => new LeetifyClient(new ConfigService({ LEETIFY_BASE_URL: BASE_URL }))).toThrow();
   });
 
   describe('successful requests', () => {
@@ -68,17 +77,25 @@ describe('LeetifyClient', () => {
       expect(calledUrl.search).toBe('');
     });
 
-    it('does not send an API key', async () => {
+    it('sends the API key as a Bearer token', async () => {
       fetchMock.mockResolvedValue(jsonResponse(200));
 
       await client.getProfile(STEAM_ID);
 
       const init = fetchMock.mock.calls[0][1] as RequestInit;
-      expect(init.headers).toEqual({ Accept: 'application/json' });
+      expect(init.headers).toEqual({ Accept: 'application/json', Authorization: `Bearer ${API_KEY}` });
     });
   });
 
   describe('failures', () => {
+    it.each([401, 403])('%i (API key rejected) → LeetifyUnavailableError without retrying', async (status) => {
+      fetchMock.mockResolvedValue(jsonResponse(status, { error: 'A valid API key is required' }));
+
+      await expect(client.getProfile(STEAM_ID)).rejects.toThrow(/API key rejected/);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(sleepSpy).not.toHaveBeenCalled();
+    });
+
     it('404 → LeetifyNotFoundError without retrying', async () => {
       fetchMock.mockResolvedValue(jsonResponse(404));
 

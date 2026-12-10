@@ -10,7 +10,7 @@ import { PlayersModule } from './players/players.module.js';
 /**
  * leetify-service is stateless: it has no database of its own.
  * Leetify data is fetched over HTTP and cached in Redis (cache only, never the source of truth).
- * Work arrives as RabbitMQ events (import.requested); results leave as events (profile.imported).
+ * Work arrives as RabbitMQ events (import.requested); results leave as events (profile.imported, matches.imported).
  */
 @Module({
   imports: [
