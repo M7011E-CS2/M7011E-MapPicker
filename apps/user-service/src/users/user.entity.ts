@@ -1,0 +1,19 @@
+import { Column, CreateDateColumn, Entity, PrimaryColumn } from 'typeorm';
+
+@Entity('users')
+export class User {
+  @PrimaryColumn('uuid')            // Keycloak `sub` = user_id (rule 9)
+  id: string;
+
+  @Column({ name: 'avatar_key', type: 'varchar', length: 255, nullable: true })
+  avatarKey: string | null;
+
+  @Column({ name: 'steam64_id', type: 'varchar', length: 17, nullable: true})
+  steam64Id: string | null;
+
+  @Column({ name: 'consent_given', default: false }) // Used to track if the user has given consent for data processing (rule 10)
+  consentGiven: boolean;
+
+  @CreateDateColumn({ name: 'created_at' })
+  createdAt: Date;
+}
