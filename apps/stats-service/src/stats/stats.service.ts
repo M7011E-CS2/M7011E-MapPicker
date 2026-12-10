@@ -14,14 +14,9 @@ export interface MapStats {
   wins: number;
   losses: number;
   ties: number;
-  /** wins / matches, computed by MapPick from the match outcomes (not a Leetify score). */
   winrate: number;
   kills: number;
   deaths: number;
-  /**
-   * headshot kills / kills and damage / rounds, computed by MapPick from raw counts.
-   * Only matches that have those counts are included (older imports don't); null if none do.
-   */
   headshotPercentage: number | null;
   averageDamagePerRound: number | null;
   multi3k: number;
@@ -90,10 +85,9 @@ const MATCH_COLUMNS = [
   'ct_leetify_rating',
   't_leetify_rating',
 ] as const;
-/** The columns added later: a re-import fills them in on matches stored before they existed. */
 const MATCH_DETAIL_COLUMNS = MATCH_COLUMNS.slice(MATCH_COLUMNS.indexOf('assists'));
 
-/** `$from, $from+1, …` for `count` values. Only placeholders are built here, never values. */
+
 function placeholders(from: number, count: number): string {
   return Array.from({ length: count }, (_, i) => `$${from + i}`).join(', ');
 }
