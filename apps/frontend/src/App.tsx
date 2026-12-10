@@ -1,12 +1,19 @@
 import { LeetifyProfileLookup } from './components/LeetifyProfileLookup'
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import type { KeycloakProfile } from 'keycloak-js';
+import { meQuery } from './api/users';
+import { Avatar } from './components/Avatar';
+import { ProfileCard } from './components/ProfileCard';
+import { SteamIdOnboarding } from './components/SteamIdOnboarding';
 import { UserServiceStatus } from './components/UserServiceStatus'
 import keycloak, { initializeKeycloak } from './keycloak';
 
 function App() {
   const [authenticated, setAuthenticated] = useState(false);
   const [user, setUser] = useState<KeycloakProfile | null>(null);
+  // Only after login, so the request carries a token. Creates the user on first login.
+  const me = useQuery({ ...meQuery(), enabled: authenticated });
 
   useEffect(() => {
     // Initialize Keycloak
@@ -27,8 +34,21 @@ function App() {
     keycloak.logout();
   };
 
-  if (!authenticated) {
+  if (!authenticated || me.isPending) {
     return <div>Loading...</div>;
+  }
+
+  if (me.isError) {
+    return (
+      <div role="alert">
+        Could not reach the user service. <button onClick={() => me.refetch()}>Retry</button>
+      </div>
+    );
+  }
+
+  // New users must link their Steam account before they can use the app.
+  if (me.data.needsSteam64Id) {
+    return <SteamIdOnboarding />;
   }
 
   // Realm roles come from the access token (realm_access.roles). Hide Keycloak's
@@ -38,6 +58,7 @@ function App() {
   const roles = (keycloak.tokenParsed?.realm_access?.roles ?? []).filter(
     role => !builtInRoles.includes(role),
   );
+  const username = user?.username ?? '';
 
   return (
     <div className="flex min-h-svh flex-col">
@@ -70,6 +91,10 @@ function App() {
             Dashboard
           </a>
         </nav>
+        <div className="ml-auto flex items-center gap-3">
+          <span className="hidden text-sm font-semibold sm:inline">{username}</span>
+          <Avatar url={me.data.avatarUrl} name={username} className="size-9" />
+        </div>
       </header>
 
       <main className="mx-auto w-full max-w-275 flex-1 px-4 py-6 sm:px-8 sm:py-10">
@@ -79,6 +104,7 @@ function App() {
         </div>
 
         <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-5">
+          <ProfileCard me={me.data} username={username} roles={roles} />
           <UserServiceStatus />
           {/* TODO(demo): demo-only lookup, replace with the import flow (see LeetifyProfileLookup). */}
           <LeetifyProfileLookup />

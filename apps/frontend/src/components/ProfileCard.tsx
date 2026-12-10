@@ -1,0 +1,208 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { ApiError } from '../api/client'
+import {
+  AVATAR_MAX_BYTES,
+  AVATAR_TYPES,
+  removeAvatar,
+  setSteam64Id,
+  STEAM64_ID_PATTERN,
+  uploadAvatar,
+  userKeys,
+  type Me,
+} from '../api/users'
+import { Avatar } from './Avatar'
+
+const buttonPrimary =
+  'rounded-lg bg-accent px-4 py-2 font-semibold text-white transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50'
+const buttonSecondary =
+  'rounded-lg border border-border px-4 py-2 font-semibold transition-colors hover:bg-card-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50'
+
+/** Turns an upload error from the user-service into a sentence for the user. */
+function avatarErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 413) return 'That picture is too large (max 5 MB).'
+    if (error.status === 415) return 'Use a JPEG, PNG or WebP picture.'
+    if (error.status === 400) return 'That picture could not be read.'
+  }
+  return 'Could not update your picture. Try again in a moment.'
+}
+
+interface ProfileCardProps {
+  me: Me
+  /** Keycloak username: shown only, never sent to or stored by the user-service. */
+  username: string
+  roles: string[]
+}
+
+/** The logged-in user's profile: picture (upload / remove) and Steam64 ID (change). */
+export function ProfileCard({ me, username, roles }: ProfileCardProps) {
+  const queryClient = useQueryClient()
+  const fileInput = useRef<HTMLInputElement>(null)
+  const [fileError, setFileError] = useState<string | null>(null)
+  const [editingSteamId, setEditingSteamId] = useState(false)
+  const [steamIdInput, setSteamIdInput] = useState(me.steam64Id ?? '')
+  const [steamIdError, setSteamIdError] = useState<string | null>(null)
+
+  // Every successful change returns the updated user (or invalidates it), so the
+  // header avatar and this card update together from the shared `me` query.
+  const upload = useMutation({
+    mutationFn: uploadAvatar,
+    onSuccess: (updated) => queryClient.setQueryData(userKeys.me(), updated),
+  })
+  const remove = useMutation({
+    mutationFn: removeAvatar,
+    // Refetch: the service assigns a new cat on the next GET /me.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: userKeys.me() }),
+  })
+  const saveSteamId = useMutation({
+    mutationFn: setSteam64Id,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(userKeys.me(), updated)
+      setEditingSteamId(false)
+    },
+  })
+
+  function handleFileChosen(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = '' // so choosing the same file again still triggers a change
+    if (!file) return
+
+    // Quick feedback only; the service checks the real bytes again (never trust the client).
+    if (!AVATAR_TYPES.includes(file.type)) {
+      setFileError('Use a JPEG, PNG or WebP picture.')
+      return
+    }
+    if (file.size > AVATAR_MAX_BYTES) {
+      setFileError('That picture is too large (max 5 MB).')
+      return
+    }
+    setFileError(null)
+    upload.mutate(file)
+  }
+
+  function handleSteamIdSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const value = steamIdInput.trim()
+    if (!STEAM64_ID_PATTERN.test(value)) {
+      setSteamIdError('A Steam64 ID is 17 digits and starts with 7656119.')
+      return
+    }
+    setSteamIdError(null)
+    saveSteamId.mutate(value)
+  }
+
+  const pictureBusy = upload.isPending || remove.isPending
+  const pictureError =
+    fileError ??
+    (upload.error ? avatarErrorMessage(upload.error) : null) ??
+    (remove.error ? 'Could not remove your picture. Try again in a moment.' : null)
+  const steamError =
+    steamIdError ?? (saveSteamId.error ? 'The server did not accept that Steam64 ID.' : null)
+
+  return (
+    <section className="rounded-xl border border-border bg-card px-6 py-5 shadow-lg shadow-black/35">
+      <h2 className="mb-4 text-xs font-semibold tracking-widest text-muted uppercase">Your profile</h2>
+
+      <div className="mb-5 flex items-center gap-4">
+        <Avatar url={me.avatarUrl} name={username} className="size-20 text-2xl" />
+        <div className="min-w-0">
+          {/* Rendered as text, never as HTML (XSS). */}
+          <p className="truncate text-xl font-bold">{username}</p>
+          <p className="text-sm text-muted">
+            Member since {new Date(me.createdAt).toLocaleDateString()}
+          </p>
+          {roles.length > 0 && <p className="text-sm text-muted">Roles: {roles.join(', ')}</p>}
+        </div>
+      </div>
+
+      <div className="mb-5 flex flex-wrap gap-2">
+        <input
+          ref={fileInput}
+          type="file"
+          accept={AVATAR_TYPES.join(',')}
+          onChange={handleFileChosen}
+          className="hidden"
+          aria-hidden="true"
+          tabIndex={-1}
+        />
+        <button
+          type="button"
+          onClick={() => fileInput.current?.click()}
+          disabled={pictureBusy}
+          className={buttonPrimary}
+        >
+          {upload.isPending ? 'Uploading…' : 'Upload picture'}
+        </button>
+        <button
+          type="button"
+          onClick={() => remove.mutate()}
+          disabled={pictureBusy || me.avatarUrl === null}
+          className={buttonSecondary}
+        >
+          {remove.isPending ? 'Removing…' : 'Remove picture'}
+        </button>
+      </div>
+      {pictureError && (
+        <p className="-mt-3 mb-5 text-sm text-danger" role="alert">
+          {pictureError}
+        </p>
+      )}
+
+      <div className="border-t border-border pt-4">
+        <p className="mb-1 text-sm font-semibold">Steam64 ID</p>
+        {editingSteamId ? (
+          <form onSubmit={handleSteamIdSubmit} className="flex flex-col gap-2" noValidate>
+            <label htmlFor="profile-steam64-id" className="sr-only">
+              Steam64 ID
+            </label>
+            <input
+              id="profile-steam64-id"
+              value={steamIdInput}
+              onChange={(event) => setSteamIdInput(event.target.value)}
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={17}
+              aria-invalid={steamError !== null}
+              aria-describedby={steamError ? 'profile-steam64-id-error' : undefined}
+              className="rounded-lg border border-border bg-elevated px-3 py-2 font-mono text-sm focus-visible:outline-2 focus-visible:outline-accent"
+            />
+            {steamError && (
+              <p id="profile-steam64-id-error" className="text-sm text-danger" role="alert">
+                {steamError}
+              </p>
+            )}
+            <div className="flex gap-2">
+              <button type="submit" disabled={saveSteamId.isPending} className={buttonPrimary}>
+                {saveSteamId.isPending ? 'Saving…' : 'Save'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingSteamId(false)
+                  setSteamIdInput(me.steam64Id ?? '')
+                  setSteamIdError(null)
+                  saveSteamId.reset()
+                }}
+                className={buttonSecondary}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-sm">{me.steam64Id}</span>
+            <button
+              type="button"
+              onClick={() => setEditingSteamId(true)}
+              className="text-sm font-semibold text-accent underline"
+            >
+              Change
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}

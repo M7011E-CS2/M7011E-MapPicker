@@ -58,3 +58,4 @@ services:
 volumes:
   postgres-data:
   rabbitmq-data:
+  rustfs-data:
