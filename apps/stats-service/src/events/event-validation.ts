@@ -15,11 +15,11 @@ import type {
  */
 
 /**
- * Individual-account Steam64 IDs: 7656119 followed by 10 digits (17 in all), the same check
- * as the `steam64_id` token claim in packages/auth. Always a string: 17 digits don't fit
- * exactly in a JS number, and the steam64_id columns are VARCHAR(17).
+ * Individual-account Steam64 IDs: 7656119 followed by 10 digits (17 in all). Used for events
+ * and for the `:steam64Id` URL parameter (dto/player.params.ts). Always a string: 17 digits
+ * don't fit exactly in a JS number, and the steam64_id columns are VARCHAR(17).
  */
-const STEAM64_ID = /^7656119\d{10}$/;
+export const STEAM64_ID = /^7656119\d{10}$/;
 
 export function isSteam64Id(value: unknown): value is string {
   return typeof value === 'string' && STEAM64_ID.test(value);

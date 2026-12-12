@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 
 /**
- * One element of GET /me/matches. Every value is Leetify's own, per match, as-is
+ * One element of GET /players/:steam64Id/matches. Every value is Leetify's own, per match, as-is
  * (ratings are never averaged: Leetify's guidelines forbid recalculating them).
  * The detail fields are null for matches imported before they were stored.
  */

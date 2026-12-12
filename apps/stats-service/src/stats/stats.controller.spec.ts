@@ -1,5 +1,4 @@
 import { NotFoundException } from '@nestjs/common';
-import type { AuthUser } from 'auth';
 import type { PlayerMatch } from './player-match.entity.js';
 import type { PlayerProfile } from './player-profile.entity.js';
 import type { ProfileSnapshot } from './profile-snapshot.entity.js';
@@ -7,9 +6,8 @@ import { StatsController } from './stats.controller.js';
 import type { StatsService } from './stats.service.js';
 
 const STEAM64_ID = '76561198034202275';
-const user: AuthUser = { userId: 'b6f1c7e2-0000-4000-8000-000000000001', roles: [], steam64Id: STEAM64_ID };
-/** Logged in, but no Steam ID linked yet: the token has no steam64_id claim. */
-const unlinkedUser: AuthUser = { ...user, steam64Id: null };
+/** The validated :steam64Id path parameter. */
+const params = { steam64Id: STEAM64_ID };
 
 const ratings = {
   ratingAim: 92.1,
@@ -38,8 +36,8 @@ describe('StatsController', () => {
     controller = new StatsController(stats as unknown as StatsService);
   });
 
-  describe('GET /me', () => {
-    it("returns the caller's profile, looked up by the token's Steam64 ID", async () => {
+  describe('GET /players/:steam64Id', () => {
+    it("returns the player's profile, looked up by the Steam64 ID from the URL", async () => {
       const updatedAt = new Date('2026-12-08T12:00:00.000Z');
       const profile: PlayerProfile = {
         steam64Id: STEAM64_ID,
@@ -60,7 +58,7 @@ describe('StatsController', () => {
         competitiveRanks: [{ steam64Id: STEAM64_ID, mapName: 'de_inferno', rank: 17 }],
       });
 
-      await expect(controller.getProfile(user)).resolves.toEqual({
+      await expect(controller.getProfile(params)).resolves.toEqual({
         winrate: 0.4333,
         totalMatches: 3662,
         ranks: {
@@ -78,13 +76,13 @@ describe('StatsController', () => {
       expect(stats.findProfile).toHaveBeenCalledWith(STEAM64_ID);
     });
 
-    it('404 when nothing has been imported for the caller', async () => {
+    it('404 when nothing has been imported for the player', async () => {
       stats.findProfile.mockResolvedValue(null);
-      await expect(controller.getProfile(user)).rejects.toBeInstanceOf(NotFoundException);
+      await expect(controller.getProfile(params)).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 
-  it('GET /me/history maps the snapshots and passes the date range', async () => {
+  it('GET /players/:steam64Id/history maps the snapshots and passes the date range', async () => {
     const takenAt = new Date('2026-12-08T12:00:00.000Z');
     const snapshot: ProfileSnapshot = {
       eventId: 'evt-1',
@@ -103,7 +101,7 @@ describe('StatsController', () => {
     stats.history.mockResolvedValue([snapshot]);
     const from = new Date('2026-12-01T00:00:00.000Z');
 
-    await expect(controller.getHistory(user, { from })).resolves.toEqual([
+    await expect(controller.getHistory(params, { from })).resolves.toEqual([
       {
         takenAt,
         winrate: 0.5,
@@ -115,14 +113,14 @@ describe('StatsController', () => {
     expect(stats.history).toHaveBeenCalledWith(STEAM64_ID, { from, to: undefined });
   });
 
-  it("GET /me/maps returns the caller's per-map stats", async () => {
+  it("GET /players/:steam64Id/maps returns the player's per-map stats", async () => {
     stats.mapStats.mockResolvedValue([]);
-    await expect(controller.getMaps(user)).resolves.toEqual([]);
+    await expect(controller.getMaps(params)).resolves.toEqual([]);
     expect(stats.mapStats).toHaveBeenCalledWith(STEAM64_ID);
   });
 
-  describe('GET /me/matches', () => {
-    it("returns the caller's matches without the Steam64 ID", async () => {
+  describe('GET /players/:steam64Id/matches', () => {
+    it("returns the player's matches without the Steam64 ID", async () => {
       const match = {
         steam64Id: STEAM64_ID,
         matchId: 'm1',
@@ -149,7 +147,7 @@ describe('StatsController', () => {
       } satisfies PlayerMatch;
       stats.listMatches.mockResolvedValue([match]);
 
-      const [result] = await controller.getMatches(user, { map: 'de_inferno', limit: 10 });
+      const [result] = await controller.getMatches(params, { map: 'de_inferno', limit: 10 });
 
       const { steam64Id, ...expected } = match;
       void steam64Id;
@@ -158,22 +156,19 @@ describe('StatsController', () => {
     });
 
     it('defaults to 50 matches', async () => {
-      await controller.getMatches(user, {} as never);
+      await controller.getMatches(params, {} as never);
       expect(stats.listMatches).toHaveBeenCalledWith(STEAM64_ID, { map: undefined, limit: 50 });
     });
   });
 
-  describe('no Steam ID linked (token without steam64_id) → 404, the database is never asked', () => {
+  describe('unknown player: empty arrays, not 404', () => {
     it.each([
-      ['GET /me', () => controller.getProfile(unlinkedUser)],
-      ['GET /me/history', () => controller.getHistory(unlinkedUser, {})],
-      ['GET /me/maps', () => controller.getMaps(unlinkedUser)],
-      ['GET /me/matches', () => controller.getMatches(unlinkedUser, { limit: 10 })],
-    ])('%s', async (_, call) => {
-      const result = call();
-      await expect(result).rejects.toBeInstanceOf(NotFoundException);
-      await expect(result).rejects.toThrow('No Steam ID linked');
-      for (const method of Object.values(stats)) expect(method).not.toHaveBeenCalled();
+      ['history', () => controller.getHistory(params, {})],
+      ['maps', () => controller.getMaps(params)],
+      ['matches', () => controller.getMatches(params, { limit: 10 })],
+    ])('GET /players/:steam64Id/%s', async (_, call) => {
+      stats.mapStats.mockResolvedValue([]);
+      await expect(call()).resolves.toEqual([]);
     });
   });
 });

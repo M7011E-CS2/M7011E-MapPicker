@@ -2,7 +2,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsDate, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
-/** GET /me/history?from=&to= */
+/** GET /players/:steam64Id/history?from=&to= */
 export class HistoryQueryDto {
   @ApiPropertyOptional({ type: String, format: 'date-time', description: 'Only snapshots at or after this time' })
   @IsOptional()
@@ -17,7 +17,7 @@ export class HistoryQueryDto {
   to?: Date;
 }
 
-/** GET /me/matches?map=&limit= */
+/** GET /players/:steam64Id/matches?map=&limit= */
 export class MatchesQueryDto {
   @ApiPropertyOptional({ example: 'de_inferno', description: 'Only matches on this map' })
   @IsOptional()

@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 
-/** One element of GET /me/maps: the caller's totals on one map, from their imported matches. */
+/** One element of GET /players/:steam64Id/maps: the player's totals on one map, from their imported matches. */
 export class MapStatsResponse {
   @ApiProperty({ example: 'de_inferno' })
   mapName: string;

@@ -17,7 +17,7 @@ export function configureApp(app: INestApplication): void {
     app,
     new DocumentBuilder()
       .setTitle('MapPick stats-service')
-      .setDescription("The caller's Leetify profile and per-map stats. Data Provided by Leetify.")
+      .setDescription('Leetify profile and per-map stats for any player, by Steam64 ID. Data Provided by Leetify.')
       .setVersion('1.0')
       .addBearerAuth()
       .build(),

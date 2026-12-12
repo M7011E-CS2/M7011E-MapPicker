@@ -55,7 +55,7 @@ export class SkillRatingsResponse {
   tLeetify: number | null;
 }
 
-/** GET /me. All values are Leetify's own (show "Data Provided by Leetify"). */
+/** GET /players/:steam64Id. All values are Leetify's own (show "Data Provided by Leetify"). */
 export class ProfileResponse {
   @ApiProperty({ example: 0.4333, description: 'Overall win rate 0–1, from Leetify' })
   winrate: number;
