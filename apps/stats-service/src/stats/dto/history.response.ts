@@ -22,7 +22,7 @@ export class SnapshotRanksResponse {
   renown: number | null;
 }
 
-/** One element of GET /me/history: the profile as Leetify reported it at `takenAt`. */
+/** One element of GET /players/:steam64Id/history: the profile as Leetify reported it at `takenAt`. */
 export class SnapshotResponse {
   @ApiProperty({ type: String, format: 'date-time', example: '2026-12-08T12:00:00.000Z' })
   takenAt: Date;

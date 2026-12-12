@@ -18,8 +18,8 @@ import { MessagingModule } from './../src/messaging/messaging.module.js';
 /**
  * Integration test: the whole app against a REAL Postgres 17 (Testcontainers, needs Docker).
  * Migrations, upserts and the per-map GROUP BY run exactly as in production.
- * Fakes: RabbitMQ (listeners are called directly) and Keycloak (tokens signed with a test key,
- * carrying the `steam64_id` claim that user-service adds in the real realm).
+ * Fakes: RabbitMQ (listeners are called directly) and Keycloak (tokens signed with a test key).
+ * Tokens carry only `sub`: the player is always the Steam64 ID in the URL, never a token claim.
  */
 
 const ISSUER = 'https://keycloak.test/realms/mappick';
@@ -110,9 +110,9 @@ describe('stats-service (e2e, real Postgres)', () => {
   let matches: MatchesImportedListener;
   let unlinks: PlayerUnlinkedListener;
 
-  /** A token for a user who linked this Steam64 ID; null = no Steam ID linked (no claim). */
-  const tokenFor = (steam64Id: string | null) =>
-    new SignJWT(steam64Id === null ? { sub: SOME_USER } : { sub: SOME_USER, steam64_id: steam64Id })
+  /** A valid token for some logged-in user. No steam64_id claim: stats-service does not need one. */
+  const token = () =>
+    new SignJWT({ sub: SOME_USER })
       .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
       .setIssuer(ISSUER)
       .setIssuedAt()
@@ -160,40 +160,54 @@ describe('stats-service (e2e, real Postgres)', () => {
 
     it('GET /docs-json → the OpenAPI spec lists the stats routes', async () => {
       const res = await request(app.getHttpServer()).get('/docs-json').expect(200);
-      expect(Object.keys(res.body.paths)).toEqual(expect.arrayContaining(['/me', '/me/history', '/me/maps', '/me/matches', '/health']));
+      expect(Object.keys(res.body.paths)).toEqual(
+        expect.arrayContaining([
+          '/players/{steam64Id}',
+          '/players/{steam64Id}/history',
+          '/players/{steam64Id}/maps',
+          '/players/{steam64Id}/matches',
+          '/health',
+        ]),
+      );
+      // The path parameter is documented once, with 400/401 responses.
+      const getMaps = res.body.paths['/players/{steam64Id}/maps'].get;
+      expect(getMaps.parameters.filter((p: { name: string }) => p.name === 'steam64Id')).toHaveLength(1);
+      expect(Object.keys(getMaps.responses)).toEqual(expect.arrayContaining(['200', '400', '401']));
+      expect(Object.keys(res.body.paths['/players/{steam64Id}'].get.responses)).toContain('404');
     });
   });
 
   describe('auth (failure tests)', () => {
-    it('GET /me → 401 without a token', () => request(app.getHttpServer()).get('/me').expect(401));
+    it.each(['', '/history', '/maps', '/matches'])('GET /players/:steam64Id%s → 401 without a token', (suffix) =>
+      request(app.getHttpServer()).get(`/players/${ALICE}${suffix}`).expect(401),
+    );
 
-    it('GET /me/maps → 401 with a token that is not from our Keycloak', async () => {
+    it('GET /players/:steam64Id/maps → 401 with a token that is not from our Keycloak', async () => {
       const foreignKey = (await generateKeyPair('RS256')).privateKey;
-      const forged = await new SignJWT({ sub: SOME_USER, steam64_id: ALICE })
+      const forged = await new SignJWT({ sub: SOME_USER })
         .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
         .setIssuer(ISSUER)
         .setExpirationTime('5m')
         .sign(foreignKey);
-      await request(app.getHttpServer()).get('/me/maps').set('Authorization', `Bearer ${forged}`).expect(401);
+      await request(app.getHttpServer()).get(`/players/${ALICE}/maps`).set('Authorization', `Bearer ${forged}`).expect(401);
     });
 
-    it.each(['/me', '/me/history', '/me/maps', '/me/matches'])(
-      'GET %s → 404 "No Steam ID linked" with a valid token without the steam64_id claim',
-      async (path) => {
-        await profiles.handle(profileEvent(ALICE, '2026-12-08T12:00:00.000Z', 0.5)); // data exists, but not for "no one"
-        const res = await request(app.getHttpServer())
-          .get(path)
-          .set('Authorization', `Bearer ${await tokenFor(null)}`)
-          .expect(404);
-        expect(res.body.message).toBe('No Steam ID linked');
-      },
-    );
+    it('401 comes before 400: an invalid Steam64 ID without a token is still 401', () =>
+      request(app.getHttpServer()).get('/players/not-a-steam-id').expect(401));
+  });
 
-    it('a malformed steam64_id claim counts as no Steam ID linked (404, not 500)', async () => {
-      await request(app.getHttpServer())
-        .get('/me/maps')
-        .set('Authorization', `Bearer ${await tokenFor('not-a-steam-id')}`)
-        .expect(404);
+  describe('invalid steam64Id (failure tests)', () => {
+    it.each([
+      ['wrong length (16 digits)', '7656119800000000'],
+      ['wrong length (18 digits)', '765611980000000010'],
+      ['non-digits', '7656119800000000x'],
+      ['wrong prefix', '12345678901234567'],
+    ])('400 for %s on every route', async (_, steam64Id) => {
+      const auth = `Bearer ${await token()}`;
+      for (const suffix of ['', '/history', '/maps', '/matches']) {
+        const res = await request(app.getHttpServer()).get(`/players/${steam64Id}${suffix}`).set('Authorization', auth).expect(400);
+        expect(res.body.message).toEqual([expect.stringContaining('steam64Id')]);
+      }
     });
   });
 
@@ -214,17 +228,20 @@ describe('stats-service (e2e, real Postgres)', () => {
     });
   });
 
-  describe('GET /me', () => {
-    it('404 when nothing has been imported', async () => {
-      await request(app.getHttpServer()).get('/me').set('Authorization', `Bearer ${await tokenFor(ALICE)}`).expect(404);
+  describe('GET /players/:steam64Id', () => {
+    it('404 for an unknown player (nothing imported)', async () => {
+      await request(app.getHttpServer())
+        .get(`/players/${ALICE}`)
+        .set('Authorization', `Bearer ${await token()}`)
+        .expect(404);
     });
 
     it('200 with the imported profile', async () => {
       await profiles.handle(profileEvent(ALICE, '2026-12-08T12:00:00.000Z', 0.4333));
 
       const res = await request(app.getHttpServer())
-        .get('/me')
-        .set('Authorization', `Bearer ${await tokenFor(ALICE)}`)
+        .get(`/players/${ALICE}`)
+        .set('Authorization', `Bearer ${await token()}`)
         .expect(200);
       expect(res.body).toEqual({
         winrate: 0.4333,
@@ -253,7 +270,9 @@ describe('stats-service (e2e, real Postgres)', () => {
       );
       await profiles.handle(profileEvent(ALICE, '2026-12-08T11:00:00.000Z', 0.5, [{ mapName: 'de_dust2', rank: 1 }]));
 
-      const res = await request(app.getHttpServer()).get('/me').set('Authorization', `Bearer ${await tokenFor(ALICE)}`);
+      const res = await request(app.getHttpServer())
+        .get(`/players/${ALICE}`)
+        .set('Authorization', `Bearer ${await token()}`);
       expect(res.body.ranks.competitive).toEqual([
         { mapName: 'de_ancient', rank: 12 },
         { mapName: 'de_nuke', rank: 15 },
@@ -265,12 +284,14 @@ describe('stats-service (e2e, real Postgres)', () => {
       await profiles.handle(profileEvent(ALICE, '2026-12-08T13:00:00.000Z', 0.6)); // newer → wins
       await profiles.handle(profileEvent(ALICE, '2026-12-08T11:00:00.000Z', 0.1)); // older → ignored
 
-      const res = await request(app.getHttpServer()).get('/me').set('Authorization', `Bearer ${await tokenFor(ALICE)}`);
+      const res = await request(app.getHttpServer())
+        .get(`/players/${ALICE}`)
+        .set('Authorization', `Bearer ${await token()}`);
       expect(res.body.winrate).toBe(0.6);
     });
   });
 
-  describe('GET /me/history', () => {
+  describe('GET /players/:steam64Id/history', () => {
     it('one entry per import, oldest first, including out-of-order and without duplicates', async () => {
       const at12 = profileEvent(ALICE, '2026-12-08T12:00:00.000Z', 0.5);
       await profiles.handle(at12);
@@ -279,8 +300,8 @@ describe('stats-service (e2e, real Postgres)', () => {
       await profiles.handle(at12); // duplicate delivery
 
       const res = await request(app.getHttpServer())
-        .get('/me/history')
-        .set('Authorization', `Bearer ${await tokenFor(ALICE)}`)
+        .get(`/players/${ALICE}/history`)
+        .set('Authorization', `Bearer ${await token()}`)
         .expect(200);
       expect(res.body.map((s: { winrate: number }) => s.winrate)).toEqual([0.4, 0.5, 0.6]);
       expect(res.body[0]).toEqual({
@@ -298,21 +319,21 @@ describe('stats-service (e2e, real Postgres)', () => {
       await profiles.handle(profileEvent(ALICE, '2026-12-09T12:00:00.000Z', 0.6));
 
       const res = await request(app.getHttpServer())
-        .get('/me/history?from=2026-12-02T00:00:00Z&to=2026-12-08T00:00:00Z')
-        .set('Authorization', `Bearer ${await tokenFor(ALICE)}`)
+        .get(`/players/${ALICE}/history?from=2026-12-02T00:00:00Z&to=2026-12-08T00:00:00Z`)
+        .set('Authorization', `Bearer ${await token()}`)
         .expect(200);
       expect(res.body.map((s: { winrate: number }) => s.winrate)).toEqual([0.5]);
     });
 
     it('400 when from is not a date', async () => {
       await request(app.getHttpServer())
-        .get('/me/history?from=yesterday')
-        .set('Authorization', `Bearer ${await tokenFor(ALICE)}`)
+        .get(`/players/${ALICE}/history?from=yesterday`)
+        .set('Authorization', `Bearer ${await token()}`)
         .expect(400);
     });
   });
 
-  describe('GET /me/matches', () => {
+  describe('GET /players/:steam64Id/matches', () => {
     it("newest first, with Leetify's per-match values, optionally one map", async () => {
       await matches.handle(
         matchesEvent(ALICE, [
@@ -321,9 +342,9 @@ describe('stats-service (e2e, real Postgres)', () => {
           match('m3', 'de_inferno', 'loss', '2026-12-02T20:00:00.000Z'),
         ]),
       );
-      const auth = `Bearer ${await tokenFor(ALICE)}`;
+      const auth = `Bearer ${await token()}`;
 
-      const all = await request(app.getHttpServer()).get('/me/matches').set('Authorization', auth).expect(200);
+      const all = await request(app.getHttpServer()).get(`/players/${ALICE}/matches`).set('Authorization', auth).expect(200);
       expect(all.body.map((m: { matchId: string }) => m.matchId)).toEqual(['m2', 'm3', 'm1']);
       expect(all.body[0]).toEqual({
         matchId: 'm2',
@@ -350,7 +371,7 @@ describe('stats-service (e2e, real Postgres)', () => {
       });
 
       const inferno = await request(app.getHttpServer())
-        .get('/me/matches?map=de_inferno&limit=1')
+        .get(`/players/${ALICE}/matches?map=de_inferno&limit=1`)
         .set('Authorization', auth)
         .expect(200);
       expect(inferno.body.map((m: { matchId: string }) => m.matchId)).toEqual(['m3']);
@@ -358,13 +379,13 @@ describe('stats-service (e2e, real Postgres)', () => {
 
     it.each(['limit=0', 'limit=201', 'limit=ten', 'unknown=1'])('400 on invalid query (%s)', async (query) => {
       await request(app.getHttpServer())
-        .get(`/me/matches?${query}`)
-        .set('Authorization', `Bearer ${await tokenFor(ALICE)}`)
+        .get(`/players/${ALICE}/matches?${query}`)
+        .set('Authorization', `Bearer ${await token()}`)
         .expect(400);
     });
   });
 
-  describe('GET /me/maps', () => {
+  describe('GET /players/:steam64Id/maps', () => {
     it('groups the matches per map, most played first', async () => {
       await matches.handle(
         matchesEvent(ALICE, [
@@ -376,8 +397,8 @@ describe('stats-service (e2e, real Postgres)', () => {
       );
 
       const res = await request(app.getHttpServer())
-        .get('/me/maps')
-        .set('Authorization', `Bearer ${await tokenFor(ALICE)}`)
+        .get(`/players/${ALICE}/maps`)
+        .set('Authorization', `Bearer ${await token()}`)
         .expect(200);
       expect(res.body).toEqual([
         {
@@ -406,48 +427,86 @@ describe('stats-service (e2e, real Postgres)', () => {
       await matches.handle(event);
       await matches.handle(matchesEvent(ALICE, [match('m2', 'de_nuke', 'loss'), match('m3', 'de_nuke', 'win')]));
 
-      const res = await request(app.getHttpServer()).get('/me/maps').set('Authorization', `Bearer ${await tokenFor(ALICE)}`);
+      const res = await request(app.getHttpServer())
+        .get(`/players/${ALICE}/maps`)
+        .set('Authorization', `Bearer ${await token()}`);
       expect(res.body).toEqual([expect.objectContaining({ mapName: 'de_nuke', matches: 3, wins: 2, losses: 1 })]);
     });
 
     it('a re-import fills in the details of matches stored before they existed', async () => {
       await matches.handle(matchesEvent(ALICE, [oldMatch('m1', 'de_mirage')]));
-      const auth = `Bearer ${await tokenFor(ALICE)}`;
+      const auth = `Bearer ${await token()}`;
 
-      let res = await request(app.getHttpServer()).get('/me/maps').set('Authorization', auth);
+      let res = await request(app.getHttpServer()).get(`/players/${ALICE}/maps`).set('Authorization', auth);
       expect(res.body[0]).toMatchObject({ headshotPercentage: null, averageDamagePerRound: null, multi3k: 0 });
 
       await matches.handle(matchesEvent(ALICE, [match('m1', 'de_mirage', 'win')]));
-      res = await request(app.getHttpServer()).get('/me/maps').set('Authorization', auth);
+      res = await request(app.getHttpServer()).get(`/players/${ALICE}/maps`).set('Authorization', auth);
       expect(res.body[0]).toMatchObject({ matches: 1, headshotPercentage: 0.5, averageDamagePerRound: 80, multi3k: 1 });
 
       // An old-shape event never blanks the details out again.
       await matches.handle(matchesEvent(ALICE, [oldMatch('m1', 'de_mirage')]));
-      res = await request(app.getHttpServer()).get('/me/maps').set('Authorization', auth);
+      res = await request(app.getHttpServer()).get(`/players/${ALICE}/maps`).set('Authorization', auth);
       expect(res.body[0]).toMatchObject({ headshotPercentage: 0.5 });
     });
 
     it('ratios only count matches that have the details', async () => {
       await matches.handle(matchesEvent(ALICE, [match('m1', 'de_vertigo', 'win'), oldMatch('m2', 'de_vertigo')]));
-      const res = await request(app.getHttpServer()).get('/me/maps').set('Authorization', `Bearer ${await tokenFor(ALICE)}`);
+      const res = await request(app.getHttpServer())
+        .get(`/players/${ALICE}/maps`)
+        .set('Authorization', `Bearer ${await token()}`);
       // m2 has no headshot or damage data, so only m1's 20 kills / 20 rounds count.
       expect(res.body[0]).toMatchObject({ matches: 2, kills: 40, headshotPercentage: 0.5, averageDamagePerRound: 80 });
     });
 
-    it("only returns the caller's own matches", async () => {
+    it("only returns the requested player's matches", async () => {
       await matches.handle(matchesEvent(ALICE, [match('m1', 'de_inferno', 'win')]));
       await matches.handle(matchesEvent(BOB, [match('m1', 'de_ancient', 'loss')])); // same match, other player
 
-      const res = await request(app.getHttpServer()).get('/me/maps').set('Authorization', `Bearer ${await tokenFor(BOB)}`);
+      const res = await request(app.getHttpServer())
+        .get(`/players/${BOB}/maps`)
+        .set('Authorization', `Bearer ${await token()}`);
       expect(res.body).toEqual([expect.objectContaining({ mapName: 'de_ancient', matches: 1, losses: 1 })]);
     });
 
     it('[] when nothing has been imported', async () => {
       const res = await request(app.getHttpServer())
-        .get('/me/maps')
-        .set('Authorization', `Bearer ${await tokenFor(ALICE)}`)
+        .get(`/players/${ALICE}/maps`)
+        .set('Authorization', `Bearer ${await token()}`)
         .expect(200);
       expect(res.body).toEqual([]);
+    });
+  });
+
+  describe("any logged-in user can read any player (intended: squads need teammates' stats)", () => {
+    it("a user reads ANOTHER player's profile, history, maps and matches", async () => {
+      await profiles.handle(profileEvent(BOB, '2026-12-08T12:00:00.000Z', 0.55));
+      await matches.handle(matchesEvent(BOB, [match('m1', 'de_ancient', 'win')]));
+
+      // A token for a different user, with no Steam ID claim at all: only authentication matters.
+      const otherUser = await new SignJWT({ sub: 'b6f1c7e2-0000-4000-8000-0000000000ff' })
+        .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
+        .setIssuer(ISSUER)
+        .setExpirationTime('5m')
+        .sign(privateKey);
+      const auth = `Bearer ${otherUser}`;
+
+      const profile = await request(app.getHttpServer()).get(`/players/${BOB}`).set('Authorization', auth).expect(200);
+      expect(profile.body.winrate).toBe(0.55);
+      const history = await request(app.getHttpServer()).get(`/players/${BOB}/history`).set('Authorization', auth).expect(200);
+      expect(history.body).toHaveLength(1);
+      const maps = await request(app.getHttpServer()).get(`/players/${BOB}/maps`).set('Authorization', auth).expect(200);
+      expect(maps.body).toEqual([expect.objectContaining({ mapName: 'de_ancient', wins: 1 })]);
+      const list = await request(app.getHttpServer()).get(`/players/${BOB}/matches`).set('Authorization', auth).expect(200);
+      expect(list.body.map((m: { matchId: string }) => m.matchId)).toEqual(['m1']);
+    });
+
+    it.each(['/history', '/maps', '/matches'])('unknown player on %s → 200 []', async (suffix) => {
+      await request(app.getHttpServer())
+        .get(`/players/${ALICE}${suffix}`)
+        .set('Authorization', `Bearer ${await token()}`)
+        .expect(200)
+        .expect([]);
     });
   });
 
@@ -459,16 +518,15 @@ describe('stats-service (e2e, real Postgres)', () => {
 
     await unlinks.handle({ eventId: 'unlink-1', occurredAt: '2026-12-08T14:00:00.000Z', steam64Id: ALICE });
 
-    const alice = `Bearer ${await tokenFor(ALICE)}`;
-    await request(app.getHttpServer()).get('/me').set('Authorization', alice).expect(404);
-    await request(app.getHttpServer()).get('/me/maps').set('Authorization', alice).expect(200).expect([]);
-    await request(app.getHttpServer()).get('/me/history').set('Authorization', alice).expect(200).expect([]);
-    await request(app.getHttpServer()).get('/me/matches').set('Authorization', alice).expect(200).expect([]);
+    const auth = `Bearer ${await token()}`;
+    await request(app.getHttpServer()).get(`/players/${ALICE}`).set('Authorization', auth).expect(404);
+    await request(app.getHttpServer()).get(`/players/${ALICE}/maps`).set('Authorization', auth).expect(200).expect([]);
+    await request(app.getHttpServer()).get(`/players/${ALICE}/history`).set('Authorization', auth).expect(200).expect([]);
+    await request(app.getHttpServer()).get(`/players/${ALICE}/matches`).set('Authorization', auth).expect(200).expect([]);
     const db = app.get(DataSource);
     expect(await db.query('SELECT 1 FROM player_competitive_ranks WHERE steam64_id = $1', [ALICE])).toEqual([]);
-    const bob = `Bearer ${await tokenFor(BOB)}`;
-    await request(app.getHttpServer()).get('/me').set('Authorization', bob).expect(200);
-    const bobMaps = await request(app.getHttpServer()).get('/me/maps').set('Authorization', bob).expect(200);
+    await request(app.getHttpServer()).get(`/players/${BOB}`).set('Authorization', auth).expect(200);
+    const bobMaps = await request(app.getHttpServer()).get(`/players/${BOB}/maps`).set('Authorization', auth).expect(200);
     expect(bobMaps.body).toEqual([expect.objectContaining({ mapName: 'de_inferno', matches: 1 })]);
   });
 
@@ -506,6 +564,9 @@ describe('stats-service (e2e, real Postgres)', () => {
     expect(await keyColumns()).toEqual(steam64Columns);
     // The app still works on the re-created schema.
     await profiles.handle(profileEvent(ALICE, '2026-12-08T12:00:00.000Z', 0.5));
-    await request(app.getHttpServer()).get('/me').set('Authorization', `Bearer ${await tokenFor(ALICE)}`).expect(200);
+    await request(app.getHttpServer())
+      .get(`/players/${ALICE}`)
+      .set('Authorization', `Bearer ${await token()}`)
+      .expect(200);
   });
 });
