@@ -82,6 +82,7 @@ describe('ImportRequestedListener', () => {
       Events.ProfileImported,
       expect.objectContaining({
         userId: event.userId,
+        steam64Id: event.steam64Id,
         winrate: 0.4333,
         totalMatches: 3662,
         ranks: {
@@ -107,7 +108,7 @@ describe('ImportRequestedListener', () => {
     );
   });
 
-  it('publishes a new eventId and does not leak the Steam ID or name', async () => {
+  it('publishes a new eventId and does not leak the player name', async () => {
     leetify.getProfile.mockResolvedValue(profile);
 
     await listener.handle(event);
@@ -115,7 +116,6 @@ describe('ImportRequestedListener', () => {
     const published = amqp.publish.mock.calls[0][2];
     expect(published.eventId).toMatch(/^[0-9a-f-]{36}$/);
     expect(published.eventId).not.toBe(event.eventId);
-    expect(JSON.stringify(published)).not.toContain(event.steam64Id);
     expect(JSON.stringify(published)).not.toContain('s1mple');
   });
 
@@ -155,6 +155,7 @@ describe('ImportRequestedListener', () => {
       expect(matchesCall[2]).toEqual(
         expect.objectContaining({
           userId: event.userId,
+          steam64Id: event.steam64Id,
           occurredAt: profileCall[2].occurredAt,
           matches: [
             expect.objectContaining({ matchId: 'm1', mapName: 'de_inferno', outcome: 'win' }),
@@ -165,15 +166,13 @@ describe('ImportRequestedListener', () => {
       expect(matchesCall[2].eventId).not.toBe(profileCall[2].eventId);
     });
 
-    it('does not leak the Steam ID or player name in matches.imported', async () => {
+    it('does not leak the player name in matches.imported', async () => {
       leetify.getProfile.mockResolvedValue(profile);
       leetify.getProfileMatches.mockResolvedValue([leetifyMatch('m1', 13, 7)]);
 
       await listener.handle(event);
 
-      const published = JSON.stringify(amqp.publish.mock.calls[1][2]);
-      expect(published).not.toContain(event.steam64Id);
-      expect(published).not.toContain('s1mple');
+      expect(JSON.stringify(amqp.publish.mock.calls[1][2])).not.toContain('s1mple');
     });
 
     it('skips matches it cannot map (no stats entry for this player)', async () => {

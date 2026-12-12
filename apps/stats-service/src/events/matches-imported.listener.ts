@@ -5,10 +5,10 @@ import { StatsService } from '../stats/stats.service.js';
 import { isMatchesImported } from './event-validation.js';
 
 /**
- * Handles `matches.imported` (from leetify-service): store the user's recent matches.
+ * Handles `matches.imported` (from leetify-service): store the player's recent matches (keyed on steam64Id).
  *
  * - success          → insert new matches, skip ones already stored, then ack (return)
- * - invalid message  → Nack(false): straight to the dead-letter queue
+ * - invalid message  → Nack(false): straight to the dead-letter queue (also: no valid steam64Id)
  * - database error   → throw → nack → dead-letter queue (nothing is half-stored:
  *                      all matches go in with one INSERT)
  *
@@ -32,7 +32,7 @@ export class MatchesImportedListener {
       this.logger.warn(`Invalid matches.imported message (event ${(event as { eventId?: string } | null)?.eventId}), dead-lettering`);
       return new Nack(false);
     }
-    await this.stats.addMatches(event.userId, event.matches);
+    await this.stats.addMatches(event.steam64Id, event.matches);
     this.logger.log(`matches.imported ${event.eventId}: ${event.matches.length} match(es) received`);
   }
 }

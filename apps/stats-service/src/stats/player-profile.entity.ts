@@ -2,15 +2,15 @@ import { Column, Entity, PrimaryColumn } from 'typeorm';
 import { numericTransformer } from './numeric.transformer.js';
 
 /**
- * Maps to `player_profiles` (migrations CreateStats and AddDetailedStats). The latest values;
+ * Maps to `player_profiles` (migrations CreateStats, AddDetailedStats and KeyStatsOnSteam64Id). The latest values;
  * the history is in profile_snapshots.
  * Values are Leetify's own, copied from profile.imported and never recalculated.
  */
 @Entity('player_profiles')
 export class PlayerProfile {
-  /** Keycloak `sub`. */
-  @PrimaryColumn({ name: 'user_id', type: 'uuid' })
-  userId: string;
+  /** The player's Steam64 ID (17 digits, kept as a string: too long for an exact JS number). */
+  @PrimaryColumn({ name: 'steam64_id', type: 'varchar', length: 17 })
+  steam64Id: string;
 
   @Column({ type: 'numeric', precision: 5, scale: 4, transformer: numericTransformer })
   winrate: number;

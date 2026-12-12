@@ -62,7 +62,7 @@ const PROFILE_COLUMNS = [
 
 /** player_matches columns written by addMatches, in parameter order. */
 const MATCH_COLUMNS = [
-  'user_id',
+  'steam64_id',
   'match_id',
   'finished_at',
   'map_name',
@@ -119,32 +119,32 @@ export class StatsService {
     const values = this.profileValues(event);
     return this.dataSource.transaction(async (manager) => {
       await manager.query(
-        `INSERT INTO profile_snapshots (event_id, user_id, taken_at, ${PROFILE_COLUMNS.join(', ')})
+        `INSERT INTO profile_snapshots (event_id, steam64_id, taken_at, ${PROFILE_COLUMNS.join(', ')})
          VALUES ($1, $2, $3, ${placeholders(4, PROFILE_COLUMNS.length)})
          ON CONFLICT (event_id) DO NOTHING`,
-        [event.eventId, event.userId, event.occurredAt, ...values],
+        [event.eventId, event.steam64Id, event.occurredAt, ...values],
       );
 
       const updated: unknown[] = await manager.query(
-        `INSERT INTO player_profiles (user_id, source_occurred_at, updated_at, ${PROFILE_COLUMNS.join(', ')})
+        `INSERT INTO player_profiles (steam64_id, source_occurred_at, updated_at, ${PROFILE_COLUMNS.join(', ')})
          VALUES ($1, $2, now(), ${placeholders(3, PROFILE_COLUMNS.length)})
-         ON CONFLICT (user_id) DO UPDATE SET
+         ON CONFLICT (steam64_id) DO UPDATE SET
            ${PROFILE_COLUMNS.map((c) => `${c} = EXCLUDED.${c}`).join(',\n           ')},
            source_occurred_at = EXCLUDED.source_occurred_at,
            updated_at         = now()
          WHERE player_profiles.source_occurred_at < EXCLUDED.source_occurred_at
-         RETURNING user_id`,
-        [event.userId, event.occurredAt, ...values],
+         RETURNING steam64_id`,
+        [event.steam64Id, event.occurredAt, ...values],
       );
       if (updated.length === 0) return false;
 
       // The newest profile is the truth: its list replaces the old one (absent = no ranks).
-      await manager.delete(CompetitiveRank, { userId: event.userId });
+      await manager.delete(CompetitiveRank, { steam64Id: event.steam64Id });
       const ranks = event.ranks.competitive ?? [];
       if (ranks.length > 0) {
         await manager.insert(
           CompetitiveRank,
-          ranks.map((r) => ({ userId: event.userId, mapName: r.mapName, rank: r.rank })),
+          ranks.map((r) => ({ steam64Id: event.steam64Id, mapName: r.mapName, rank: r.rank })),
         );
       }
       return true;
@@ -174,12 +174,12 @@ export class StatsService {
   }
 
   /**
-   * Store the user's matches in one statement. A match already stored keeps its row: a finished
+   * Store the player's matches in one statement. A match already stored keeps its row: a finished
    * match never changes, so the same event can be handled twice. Only the detail columns are
    * updated, and only where they are still null (COALESCE), so a re-import fills in matches
    * stored before those columns existed and never blanks out values.
    */
-  async addMatches(userId: string, matches: ImportedMatch[]): Promise<void> {
+  async addMatches(steam64Id: string, matches: ImportedMatch[]): Promise<void> {
     // Postgres refuses ON CONFLICT DO UPDATE on the same row twice in one statement,
     // so a match listed twice in the event is stored once.
     const unique = [...new Map(matches.map((m) => [m.matchId, m])).values()];
@@ -188,7 +188,7 @@ export class StatsService {
     const rows = unique.map((m) => {
       const start = params.length + 1;
       params.push(
-        userId,
+        steam64Id,
         m.matchId,
         m.finishedAt,
         m.mapName,
@@ -216,41 +216,41 @@ export class StatsService {
     await this.dataSource.query(
       `INSERT INTO player_matches (${MATCH_COLUMNS.join(', ')})
        VALUES ${rows.join(',\n              ')}
-       ON CONFLICT (user_id, match_id) DO UPDATE SET
+       ON CONFLICT (steam64_id, match_id) DO UPDATE SET
          ${MATCH_DETAIL_COLUMNS.map((c) => `${c} = COALESCE(player_matches.${c}, EXCLUDED.${c})`).join(',\n         ')}`,
       params,
     );
   }
 
-  async findProfile(userId: string): Promise<ProfileWithRanks | null> {
-    const profile = await this.profiles.findOneBy({ userId });
+  async findProfile(steam64Id: string): Promise<ProfileWithRanks | null> {
+    const profile = await this.profiles.findOneBy({ steam64Id });
     if (!profile) return null;
-    const competitiveRanks = await this.competitiveRanks.find({ where: { userId }, order: { mapName: 'ASC' } });
+    const competitiveRanks = await this.competitiveRanks.find({ where: { steam64Id }, order: { mapName: 'ASC' } });
     return { profile, competitiveRanks };
   }
 
-  /** The user's profile snapshots in time order, optionally within [from, to]. */
-  history(userId: string, { from, to }: HistoryQuery): Promise<ProfileSnapshot[]> {
+  /** The player's profile snapshots in time order, optionally within [from, to]. */
+  history(steam64Id: string, { from, to }: HistoryQuery): Promise<ProfileSnapshot[]> {
     const query = this.snapshots
       .createQueryBuilder('s')
-      .where('s.user_id = :userId', { userId })
+      .where('s.steam64_id = :steam64Id', { steam64Id })
       .orderBy('s.taken_at', 'ASC');
     if (from) query.andWhere('s.taken_at >= :from', { from });
     if (to) query.andWhere('s.taken_at <= :to', { to });
     return query.getMany();
   }
 
-  /** The user's matches, newest first, optionally on one map. */
-  listMatches(userId: string, { map, limit }: MatchQuery): Promise<PlayerMatch[]> {
+  /** The player's matches, newest first, optionally on one map. */
+  listMatches(steam64Id: string, { map, limit }: MatchQuery): Promise<PlayerMatch[]> {
     return this.matches.find({
-      where: map ? { userId, mapName: map } : { userId },
+      where: map ? { steam64Id, mapName: map } : { steam64Id },
       order: { finishedAt: 'DESC' },
       take: limit,
     });
   }
 
-  /** Per-map totals for one user, most played map first. Empty array if no matches. */
-  async mapStats(userId: string): Promise<MapStats[]> {
+  /** Per-map totals for one player, most played map first. Empty array if no matches. */
+  async mapStats(steam64Id: string): Promise<MapStats[]> {
     const rows: Array<{
       map_name: string;
       matches: number;
@@ -285,10 +285,10 @@ export class StatsService {
               COALESCE(SUM(multi5k), 0)::int                 AS multi5k,
               MAX(finished_at)                               AS last_played_at
          FROM player_matches
-        WHERE user_id = $1
+        WHERE steam64_id = $1
         GROUP BY map_name
         ORDER BY matches DESC, map_name`,
-      [userId],
+      [steam64Id],
     );
     return rows.map((r) => ({
       mapName: r.map_name,
@@ -308,13 +308,16 @@ export class StatsService {
     }));
   }
 
-  /** GDPR (AGENTS.md rule 10): remove everything stored about the user, in one transaction. */
-  async deleteUser(userId: string): Promise<void> {
+  /**
+   * GDPR (AGENTS.md rule 10): remove everything stored about the player, in one transaction.
+   * Called on player.unlinked, i.e. when no account is linked to this Steam64 ID any more.
+   */
+  async deletePlayer(steam64Id: string): Promise<void> {
     await this.dataSource.transaction(async (manager) => {
-      await manager.delete(PlayerMatch, { userId });
-      await manager.delete(ProfileSnapshot, { userId });
-      await manager.delete(CompetitiveRank, { userId }); // also cascades from the profile
-      await manager.delete(PlayerProfile, { userId });
+      await manager.delete(PlayerMatch, { steam64Id });
+      await manager.delete(ProfileSnapshot, { steam64Id });
+      await manager.delete(CompetitiveRank, { steam64Id }); // also cascades from the profile
+      await manager.delete(PlayerProfile, { steam64Id });
     });
   }
 }

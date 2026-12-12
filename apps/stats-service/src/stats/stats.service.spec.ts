@@ -8,12 +8,13 @@ import { StatsService } from './stats.service.js';
 
 /** Unit tests with a mocked database. The SQL itself is tested against a real Postgres in test/app.e2e-spec.ts. */
 
-const USER_ID = 'b6f1c7e2-0000-4000-8000-000000000001';
+const STEAM64_ID = '76561198034202275';
 
 const profileEvent: ProfileImportedEvent = {
   eventId: 'evt-1',
   occurredAt: '2026-12-08T12:00:00.000Z',
-  userId: USER_ID,
+  userId: 'b6f1c7e2-0000-4000-8000-000000000001', // requester; not stored by stats-service
+  steam64Id: STEAM64_ID,
   winrate: 0.4333,
   totalMatches: 3662,
   ranks: {
@@ -90,7 +91,7 @@ describe('StatsService', () => {
 
   describe('upsertProfile', () => {
     it('writes the snapshot, the profile and the competitive ranks in one transaction', async () => {
-      manager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ user_id: USER_ID }]);
+      manager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ steam64_id: STEAM64_ID }]);
 
       await expect(service.upsertProfile(profileEvent)).resolves.toBe(true);
 
@@ -98,22 +99,22 @@ describe('StatsService', () => {
       const [snapshotSql, snapshotParams] = manager.query.mock.calls[0];
       expect(snapshotSql).toContain('INSERT INTO profile_snapshots');
       expect(snapshotSql).toContain('ON CONFLICT (event_id) DO NOTHING');
-      expect(snapshotParams).toEqual(['evt-1', USER_ID, profileEvent.occurredAt, ...PROFILE_VALUES]);
+      expect(snapshotParams).toEqual(['evt-1', STEAM64_ID, profileEvent.occurredAt, ...PROFILE_VALUES]);
 
       const [profileSql, profileParams] = manager.query.mock.calls[1];
-      expect(profileSql).toContain('ON CONFLICT (user_id) DO UPDATE');
+      expect(profileSql).toContain('ON CONFLICT (steam64_id) DO UPDATE');
       expect(profileSql).toContain('WHERE player_profiles.source_occurred_at < EXCLUDED.source_occurred_at');
-      expect(profileParams).toEqual([USER_ID, profileEvent.occurredAt, ...PROFILE_VALUES]);
+      expect(profileParams).toEqual([STEAM64_ID, profileEvent.occurredAt, ...PROFILE_VALUES]);
 
-      expect(manager.delete).toHaveBeenCalledWith(CompetitiveRank, { userId: USER_ID });
-      expect(manager.insert).toHaveBeenCalledWith(CompetitiveRank, [{ userId: USER_ID, mapName: 'de_inferno', rank: 17 }]);
+      expect(manager.delete).toHaveBeenCalledWith(CompetitiveRank, { steam64Id: STEAM64_ID });
+      expect(manager.insert).toHaveBeenCalledWith(CompetitiveRank, [{ steam64Id: STEAM64_ID, mapName: 'de_inferno', rank: 17 }]);
     });
 
     it('passes every value as a parameter, never inside the SQL string', async () => {
-      manager.query.mockResolvedValue([{ user_id: USER_ID }]);
+      manager.query.mockResolvedValue([{ steam64_id: STEAM64_ID }]);
       await service.upsertProfile(profileEvent);
       for (const [sql] of manager.query.mock.calls) {
-        expect(sql).not.toContain(USER_ID);
+        expect(sql).not.toContain(STEAM64_ID);
         expect(sql).not.toContain('evt-1');
       }
     });
@@ -129,7 +130,7 @@ describe('StatsService', () => {
     });
 
     it('stores missing optional fields (older publisher) as null and clears the competitive ranks', async () => {
-      manager.query.mockResolvedValue([{ user_id: USER_ID }]);
+      manager.query.mockResolvedValue([{ steam64_id: STEAM64_ID }]);
       const oldShape: ProfileImportedEvent = {
         ...profileEvent,
         ranks: { premier: 26235, faceit: 10, faceitElo: 3555, leetify: 2.68 },
@@ -140,39 +141,39 @@ describe('StatsService', () => {
 
       const [, params] = manager.query.mock.calls[1];
       expect(params.slice(2)).toEqual([0.4333, 3662, 26235, 10, 3555, 2.68, null, null, null, null, null, null, null, null, null]);
-      expect(manager.delete).toHaveBeenCalledWith(CompetitiveRank, { userId: USER_ID });
+      expect(manager.delete).toHaveBeenCalledWith(CompetitiveRank, { steam64Id: STEAM64_ID });
       expect(manager.insert).not.toHaveBeenCalled();
     });
   });
 
   describe('addMatches', () => {
     it('inserts all matches in one parameterized statement', async () => {
-      await service.addMatches(USER_ID, [match, { ...match, matchId: 'm2', outcome: 'loss' }]);
+      await service.addMatches(STEAM64_ID, [match, { ...match, matchId: 'm2', outcome: 'loss' }]);
 
       expect(dataSource.query).toHaveBeenCalledTimes(1);
       const [sql, params] = dataSource.query.mock.calls[0];
       expect(params).toHaveLength(2 * 22);
       expect(params.slice(0, 22)).toEqual([
-        USER_ID, 'm1', '2026-12-01T20:15:00.000Z', 'de_inferno', 'matchmaking', 'win', 13, 7, 24, 15, 0.0712,
+        STEAM64_ID, 'm1', '2026-12-01T20:15:00.000Z', 'de_inferno', 'matchmaking', 'win', 13, 7, 24, 15, 0.0712,
         6, 11, 2410, 120.5, 9, 4, 2, 1, 0, 0.081, 0.062,
       ]);
       expect(sql).toContain('($1, $2,');
       expect(sql).toContain('($23, $24,');
-      expect(sql).not.toContain(USER_ID);
+      expect(sql).not.toContain(STEAM64_ID);
       expect(sql).not.toContain('de_inferno');
     });
 
     it('a stored match keeps its values: only empty detail columns are filled in', async () => {
-      await service.addMatches(USER_ID, [match]);
+      await service.addMatches(STEAM64_ID, [match]);
       const [sql] = dataSource.query.mock.calls[0];
-      expect(sql).toContain('ON CONFLICT (user_id, match_id) DO UPDATE SET');
+      expect(sql).toContain('ON CONFLICT (steam64_id, match_id) DO UPDATE SET');
       expect(sql).toContain('assists = COALESCE(player_matches.assists, EXCLUDED.assists)');
       expect(sql).not.toMatch(/outcome\s*=/); // the base columns never change
     });
 
     it('stores missing detail fields (older publisher) as null', async () => {
       const oldShape: ImportedMatch = { ...match, assists: undefined, headshotKills: undefined, totalDamage: undefined, ctLeetifyRating: undefined };
-      await service.addMatches(USER_ID, [oldShape]);
+      await service.addMatches(STEAM64_ID, [oldShape]);
       const [, params] = dataSource.query.mock.calls[0];
       expect(params[11]).toBeNull(); // assists
       expect(params[12]).toBeNull(); // headshot_kills
@@ -181,12 +182,12 @@ describe('StatsService', () => {
     });
 
     it('stores a match listed twice in one event once (Postgres would reject the statement)', async () => {
-      await service.addMatches(USER_ID, [match, match]);
+      await service.addMatches(STEAM64_ID, [match, match]);
       expect(dataSource.query.mock.calls[0][1]).toHaveLength(22);
     });
 
     it('does nothing for an empty list', async () => {
-      await service.addMatches(USER_ID, []);
+      await service.addMatches(STEAM64_ID, []);
       expect(dataSource.query).not.toHaveBeenCalled();
     });
   });
@@ -214,7 +215,7 @@ describe('StatsService', () => {
         },
       ]);
 
-      await expect(service.mapStats(USER_ID)).resolves.toEqual([
+      await expect(service.mapStats(STEAM64_ID)).resolves.toEqual([
         {
           mapName: 'de_inferno',
           matches: 4,
@@ -232,7 +233,7 @@ describe('StatsService', () => {
           lastPlayedAt: lastPlayed,
         },
       ]);
-      expect(dataSource.query.mock.calls[0][1]).toEqual([USER_ID]);
+      expect(dataSource.query.mock.calls[0][1]).toEqual([STEAM64_ID]);
     });
 
     it('null ratios when no match on the map has detail data (imported before it existed)', async () => {
@@ -255,40 +256,40 @@ describe('StatsService', () => {
           last_played_at: new Date(),
         },
       ]);
-      const [stats] = await service.mapStats(USER_ID);
+      const [stats] = await service.mapStats(STEAM64_ID);
       expect(stats.headshotPercentage).toBeNull();
       expect(stats.averageDamagePerRound).toBeNull();
     });
 
     it('returns [] when the user has no matches', async () => {
       dataSource.query.mockResolvedValue([]);
-      await expect(service.mapStats(USER_ID)).resolves.toEqual([]);
+      await expect(service.mapStats(STEAM64_ID)).resolves.toEqual([]);
     });
   });
 
   describe('findProfile', () => {
     it('returns null when nothing is imported, without loading ranks', async () => {
       profiles.findOneBy.mockResolvedValue(null);
-      await expect(service.findProfile(USER_ID)).resolves.toBeNull();
-      expect(profiles.findOneBy).toHaveBeenCalledWith({ userId: USER_ID });
+      await expect(service.findProfile(STEAM64_ID)).resolves.toBeNull();
+      expect(profiles.findOneBy).toHaveBeenCalledWith({ steam64Id: STEAM64_ID });
       expect(competitiveRanks.find).not.toHaveBeenCalled();
     });
 
     it('returns the profile with its competitive ranks', async () => {
-      const profile = { userId: USER_ID } as PlayerProfile;
-      const ranks = [{ userId: USER_ID, mapName: 'de_inferno', rank: 17 }];
+      const profile = { steam64Id: STEAM64_ID } as PlayerProfile;
+      const ranks = [{ steam64Id: STEAM64_ID, mapName: 'de_inferno', rank: 17 }];
       profiles.findOneBy.mockResolvedValue(profile);
       competitiveRanks.find.mockResolvedValue(ranks);
 
-      await expect(service.findProfile(USER_ID)).resolves.toEqual({ profile, competitiveRanks: ranks });
-      expect(competitiveRanks.find).toHaveBeenCalledWith({ where: { userId: USER_ID }, order: { mapName: 'ASC' } });
+      await expect(service.findProfile(STEAM64_ID)).resolves.toEqual({ profile, competitiveRanks: ranks });
+      expect(competitiveRanks.find).toHaveBeenCalledWith({ where: { steam64Id: STEAM64_ID }, order: { mapName: 'ASC' } });
     });
   });
 
   describe('history', () => {
-    it("returns the user's snapshots oldest first", async () => {
-      await service.history(USER_ID, {});
-      expect(queryBuilder.where).toHaveBeenCalledWith('s.user_id = :userId', { userId: USER_ID });
+    it("returns the player's snapshots oldest first", async () => {
+      await service.history(STEAM64_ID, {});
+      expect(queryBuilder.where).toHaveBeenCalledWith('s.steam64_id = :steam64Id', { steam64Id: STEAM64_ID });
       expect(queryBuilder.orderBy).toHaveBeenCalledWith('s.taken_at', 'ASC');
       expect(queryBuilder.andWhere).not.toHaveBeenCalled();
     });
@@ -296,7 +297,7 @@ describe('StatsService', () => {
     it('filters on from and to as parameters', async () => {
       const from = new Date('2026-12-01T00:00:00Z');
       const to = new Date('2026-12-08T00:00:00Z');
-      await service.history(USER_ID, { from, to });
+      await service.history(STEAM64_ID, { from, to });
       expect(queryBuilder.andWhere).toHaveBeenCalledWith('s.taken_at >= :from', { from });
       expect(queryBuilder.andWhere).toHaveBeenCalledWith('s.taken_at <= :to', { to });
     });
@@ -304,22 +305,22 @@ describe('StatsService', () => {
 
   describe('listMatches', () => {
     it('newest first, limited', async () => {
-      await service.listMatches(USER_ID, { limit: 20 });
-      expect(matches.find).toHaveBeenCalledWith({ where: { userId: USER_ID }, order: { finishedAt: 'DESC' }, take: 20 });
+      await service.listMatches(STEAM64_ID, { limit: 20 });
+      expect(matches.find).toHaveBeenCalledWith({ where: { steam64Id: STEAM64_ID }, order: { finishedAt: 'DESC' }, take: 20 });
     });
 
     it('only one map when asked', async () => {
-      await service.listMatches(USER_ID, { map: 'de_nuke', limit: 50 });
-      expect(matches.find.mock.calls[0][0].where).toEqual({ userId: USER_ID, mapName: 'de_nuke' });
+      await service.listMatches(STEAM64_ID, { map: 'de_nuke', limit: 50 });
+      expect(matches.find.mock.calls[0][0].where).toEqual({ steam64Id: STEAM64_ID, mapName: 'de_nuke' });
     });
   });
 
-  it('deleteUser removes matches, history, ranks and profile in one transaction', async () => {
-    await service.deleteUser(USER_ID);
+  it('deletePlayer removes matches, history, ranks and profile in one transaction', async () => {
+    await service.deletePlayer(STEAM64_ID);
 
     expect(dataSource.transaction).toHaveBeenCalledTimes(1);
     for (const entity of [PlayerMatch, ProfileSnapshot, CompetitiveRank, PlayerProfile]) {
-      expect(manager.delete).toHaveBeenCalledWith(entity, { userId: USER_ID });
+      expect(manager.delete).toHaveBeenCalledWith(entity, { steam64Id: STEAM64_ID });
     }
   });
 });

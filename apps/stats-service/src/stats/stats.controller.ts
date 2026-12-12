@@ -33,15 +33,26 @@ function toSkillRatings(row: PlayerProfile | ProfileSnapshot): SkillRatingsRespo
 }
 
 /**
+ * The caller's Steam64 ID, from the verified token's `steam64_id` claim.
+ * No claim = the user has not linked a Steam ID yet: 404 (nothing to show), not 500.
+ */
+function linkedSteam64Id(user: AuthUser): string {
+  if (!user.steam64Id) throw new NotFoundException('No Steam ID linked');
+  return user.steam64Id;
+}
+
+/**
  * The caller's own stats. Routes live at /me because the ingress strips the `/api/stats`
  * prefix: public `GET /api/stats/me/maps` arrives here as `GET /me/maps`.
  *
- * Protected by the global JwtAuthGuard (packages/auth). The user ID always comes from the
- * verified token (`sub`), never from the URL, so nobody can read another user's stats.
+ * Protected by the global JwtAuthGuard (packages/auth). The player is always the Steam64 ID
+ * in the verified token (`steam64_id` claim, set by user-service), never from the URL, so
+ * nobody can read another player's stats.
  */
 @ApiTags('stats')
 @ApiBearerAuth()
 @ApiUnauthorizedResponse({ description: 'Missing, invalid or expired Keycloak token' })
+@ApiNotFoundResponse({ description: 'No Steam ID linked to the account (token has no steam64_id claim)' })
 @Controller('me')
 export class StatsController {
   constructor(private readonly stats: StatsService) {}
@@ -49,9 +60,9 @@ export class StatsController {
   @Get()
   @ApiOperation({ summary: "The caller's latest imported Leetify profile" })
   @ApiOkResponse({ type: ProfileResponse })
-  @ApiNotFoundResponse({ description: 'Nothing imported for this user yet' })
+  @ApiNotFoundResponse({ description: 'No Steam ID linked, or nothing imported for this player yet' })
   async getProfile(@CurrentUser() user: AuthUser): Promise<ProfileResponse> {
-    const found = await this.stats.findProfile(user.userId);
+    const found = await this.stats.findProfile(linkedSteam64Id(user));
     if (!found) throw new NotFoundException('No stats imported yet');
     const { profile, competitiveRanks } = found;
     return {
@@ -76,7 +87,7 @@ export class StatsController {
   @ApiOkResponse({ type: [SnapshotResponse] })
   @ApiBadRequestResponse({ description: 'from/to is not a valid date' })
   async getHistory(@CurrentUser() user: AuthUser, @Query() query: HistoryQueryDto): Promise<SnapshotResponse[]> {
-    const snapshots = await this.stats.history(user.userId, { from: query.from, to: query.to });
+    const snapshots = await this.stats.history(linkedSteam64Id(user), { from: query.from, to: query.to });
     return snapshots.map((s) => ({
       takenAt: s.takenAt,
       winrate: s.winrate,
@@ -96,8 +107,8 @@ export class StatsController {
   @Get('maps')
   @ApiOperation({ summary: "The caller's per-map totals, most played first (empty if nothing imported)" })
   @ApiOkResponse({ type: [MapStatsResponse] })
-  getMaps(@CurrentUser() user: AuthUser): Promise<MapStatsResponse[]> {
-    return this.stats.mapStats(user.userId);
+  async getMaps(@CurrentUser() user: AuthUser): Promise<MapStatsResponse[]> {
+    return this.stats.mapStats(linkedSteam64Id(user));
   }
 
   @Get('matches')
@@ -105,11 +116,11 @@ export class StatsController {
   @ApiOkResponse({ type: [MatchResponse] })
   @ApiBadRequestResponse({ description: 'Invalid map or limit' })
   async getMatches(@CurrentUser() user: AuthUser, @Query() query: MatchesQueryDto): Promise<MatchResponse[]> {
-    const matches = await this.stats.listMatches(user.userId, { map: query.map, limit: query.limit ?? 50 });
+    const matches = await this.stats.listMatches(linkedSteam64Id(user), { map: query.map, limit: query.limit ?? 50 });
     return matches.map((m) => this.toMatchResponse(m));
   }
 
-  /** Drops user_id: the caller already knows it's theirs. */
+  /** Drops steam64_id: the caller already knows it's theirs. */
   private toMatchResponse(m: PlayerMatch): MatchResponse {
     return {
       matchId: m.matchId,

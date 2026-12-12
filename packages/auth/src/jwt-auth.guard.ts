@@ -20,7 +20,9 @@ import type { AuthUser } from './auth-user.js';
  * verifies the signature with Keycloak's public keys (fetched once and cached by `jose`),
  * then checks the issuer, the expiry and (if configured) the audience.
  *
- * - valid token   → request.user = { userId: sub, roles }, route runs
+ * - valid token   → request.user = { userId: sub, roles, steam64Id }, route runs
+ *                   (steam64Id is null when the `steam64_id` claim is missing or malformed:
+ *                   that is not a 401, a user without a linked Steam ID is still logged in)
  * - @Public()     → route runs without a token
  * - RabbitMQ message → runs (see below)
  * - anything else → 401
@@ -80,7 +82,7 @@ export class JwtAuthGuard implements CanActivate {
     if (typeof payload.sub !== 'string' || payload.sub === '') {
       throw new UnauthorizedException('Token has no subject');
     }
-    request.user = { userId: payload.sub, roles: realmRoles(payload) };
+    request.user = { userId: payload.sub, roles: realmRoles(payload), steam64Id: steam64Id(payload) };
     return true;
   }
 }
@@ -93,6 +95,18 @@ function bearerToken(header: unknown): string | null {
   if (typeof header !== 'string') return null;
   const [scheme, token] = header.split(' ');
   return scheme?.toLowerCase() === 'bearer' && token ? token : null;
+}
+
+/**
+ * Individual-account Steam64 IDs: 7656119 followed by 10 digits (17 digits in all).
+ * Kept as a string: 17 digits do not fit exactly in a JS number.
+ */
+const STEAM64_ID = /^7656119\d{10}$/;
+
+/** The custom `steam64_id` claim. Missing or not a valid Steam64 ID → null (never logged). */
+function steam64Id(payload: Record<string, unknown>): string | null {
+  const claim = payload.steam64_id;
+  return typeof claim === 'string' && STEAM64_ID.test(claim) ? claim : null;
 }
 
 /** Keycloak puts realm roles in `realm_access.roles`. */
