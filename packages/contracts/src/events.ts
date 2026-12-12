@@ -7,6 +7,7 @@ export const Events = {
   ImportRequested: 'import.requested',
   ProfileImported: 'profile.imported',
   MatchesImported: 'matches.imported',
+  PlayerUnlinked: 'player.unlinked',
 } as const;
 
 export interface EventEnvelope {
@@ -16,6 +17,15 @@ export interface EventEnvelope {
 
 export interface UserDeletedEvent extends EventEnvelope {
   userId: string;      // Keycloak sub
+}
+
+/**
+ * No account is linked to this Steam64 ID any more.
+ * Publisher: user-service, sent when the LAST account linked to that steam64Id
+ * unlinks or is deleted. Consumer: stats-service (deletes all data for the player).
+ */
+export interface PlayerUnlinkedEvent extends EventEnvelope {
+  steam64Id: string;   // 17 digits
 }
 
 /**
@@ -30,10 +40,11 @@ export interface ImportRequestedEvent extends EventEnvelope {
 /**
  * The player's Leetify profile was fetched.
  * Publisher: leetify-service. Values are Leetify's own, never recalculated.
- * Publishing it again for the same user is safe: consumers should overwrite (upsert by userId).
+ * Publishing it again for the same player is safe: consumers should overwrite (upsert by steam64Id).
  */
 export interface ProfileImportedEvent extends EventEnvelope {
-  userId: string;      // Keycloak sub
+  userId: string;      // Keycloak sub of the account that requested the import
+  steam64Id: string;   // 17 digits; the player the data belongs to. Consumers reject events without it.
   winrate: number;     // 0–1, e.g. 0.4333
   totalMatches: number;
   ranks: PlayerRanks;
@@ -58,10 +69,11 @@ export interface SkillRatings {
 /**
  * The player's recent matches were fetched from Leetify.
  * Publisher: leetify-service (right after profile.imported). Consumer: stats-service.
- * A finished match never changes, so consumers store each (userId, matchId) once and skip duplicates.
+ * A finished match never changes, so consumers store each (steam64Id, matchId) once and skip duplicates.
  */
 export interface MatchesImportedEvent extends EventEnvelope {
-  userId: string;            // Keycloak sub
+  userId: string;            // Keycloak sub of the account that requested the import
+  steam64Id: string;         // 17 digits; the player the matches belong to. Consumers reject events without it.
   matches: ImportedMatch[];
 }
 

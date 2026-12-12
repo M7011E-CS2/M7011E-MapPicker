@@ -3,6 +3,7 @@ import type {
   ImportedMatch,
   MatchesImportedEvent,
   PlayerRanks,
+  PlayerUnlinkedEvent,
   ProfileImportedEvent,
   SkillRatings,
 } from 'contracts';
@@ -13,11 +14,15 @@ import type {
  * send it straight to the dead-letter queue instead of retrying.
  */
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * Individual-account Steam64 IDs: 7656119 followed by 10 digits (17 in all), the same check
+ * as the `steam64_id` token claim in packages/auth. Always a string: 17 digits don't fit
+ * exactly in a JS number, and the steam64_id columns are VARCHAR(17).
+ */
+const STEAM64_ID = /^7656119\d{10}$/;
 
-/** Keycloak `sub`. The user_id columns are UUID, so anything else would fail in Postgres. */
-export function isUserId(value: unknown): value is string {
-  return typeof value === 'string' && UUID.test(value);
+export function isSteam64Id(value: unknown): value is string {
+  return typeof value === 'string' && STEAM64_ID.test(value);
 }
 
 function isIsoDate(value: unknown): value is string {
@@ -103,7 +108,7 @@ export function isProfileImported(event: unknown): event is ProfileImportedEvent
   return (
     typeof e === 'object' &&
     e !== null &&
-    isUserId(e.userId) &&
+    isSteam64Id(e.steam64Id) && // required: the key of everything stored
     isNonEmptyString(e.eventId, 64) && // key of profile_snapshots
     isIsoDate(e.occurredAt) &&
     typeof e.winrate === 'number' &&
@@ -151,9 +156,14 @@ export function isMatchesImported(event: unknown): event is MatchesImportedEvent
   return (
     typeof e === 'object' &&
     e !== null &&
-    isUserId(e.userId) &&
+    isSteam64Id(e.steam64Id) &&
     Array.isArray(e.matches) &&
     e.matches.length <= MAX_MATCHES_PER_EVENT &&
     e.matches.every(isImportedMatch)
   );
+}
+
+export function isPlayerUnlinked(event: unknown): event is PlayerUnlinkedEvent {
+  const e = event as PlayerUnlinkedEvent | undefined;
+  return typeof e === 'object' && e !== null && isSteam64Id(e.steam64Id);
 }

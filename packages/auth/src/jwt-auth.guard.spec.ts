@@ -7,6 +7,7 @@ import { JwtAuthGuard } from './jwt-auth.guard.js';
 
 const ISSUER = 'https://keycloak.test/realms/mappick';
 const USER_ID = 'b6f1c7e2-0000-4000-8000-000000000001';
+const STEAM64_ID = '76561198034202275';
 
 /**
  * The tests act as Keycloak: they make their own RSA key pair, sign tokens with the
@@ -65,7 +66,39 @@ describe('JwtAuthGuard', () => {
     const { context, request } = contextWith(`Bearer ${token}`);
 
     await expect(makeGuard().canActivate(context)).resolves.toBe(true);
-    expect(request.user).toEqual({ userId: USER_ID, roles: ['user', 'offline_access'] });
+    expect(request.user).toEqual({ userId: USER_ID, roles: ['user', 'offline_access'], steam64Id: null });
+  });
+
+  describe('steam64_id claim', () => {
+    it('present and valid → request.user.steam64Id', async () => {
+      const { context, request } = contextWith(`Bearer ${await sign({ sub: USER_ID, steam64_id: STEAM64_ID })}`);
+
+      await expect(makeGuard().canActivate(context)).resolves.toBe(true);
+      expect(request.user?.steam64Id).toBe(STEAM64_ID);
+    });
+
+    it('missing (no Steam ID linked yet) → null, the request is still allowed', async () => {
+      const { context, request } = contextWith(`Bearer ${await sign({ sub: USER_ID })}`);
+
+      await expect(makeGuard().canActivate(context)).resolves.toBe(true);
+      expect(request.user?.steam64Id).toBeNull();
+    });
+
+    it.each([
+      ['too short', '7656119803420227'],
+      ['too long', '765611980342022750'],
+      ['not digits', '7656119803420227x'],
+      ['wrong prefix (not an individual account)', '12345678901234567'],
+      ['a number instead of a string', 76561198034202275],
+      ['empty string', ''],
+      ['an object', { id: STEAM64_ID }],
+      ['surrounded by whitespace', ` ${STEAM64_ID} `],
+    ])('malformed (%s) → null', async (_, claim) => {
+      const { context, request } = contextWith(`Bearer ${await sign({ sub: USER_ID, steam64_id: claim })}`);
+
+      await expect(makeGuard().canActivate(context)).resolves.toBe(true);
+      expect(request.user?.steam64Id).toBeNull();
+    });
   });
 
   it('roles default to [] when the token has none', async () => {

@@ -1,16 +1,18 @@
 import { Nack } from '@golevelup/nestjs-rabbitmq';
-import type { ImportedMatch, MatchesImportedEvent, ProfileImportedEvent, UserDeletedEvent } from 'contracts';
+import type { ImportedMatch, MatchesImportedEvent, PlayerUnlinkedEvent, ProfileImportedEvent } from 'contracts';
 import type { StatsService } from '../stats/stats.service.js';
 import { MatchesImportedListener } from './matches-imported.listener.js';
 import { ProfileImportedListener } from './profile-imported.listener.js';
-import { UserDeletedListener } from './user-deleted.listener.js';
+import { PlayerUnlinkedListener } from './player-unlinked.listener.js';
 
 const USER_ID = 'b6f1c7e2-0000-4000-8000-000000000001';
+const STEAM64_ID = '76561198034202275';
 
 const profileEvent: ProfileImportedEvent = {
   eventId: 'evt-1',
   occurredAt: '2026-12-08T12:00:00.000Z',
   userId: USER_ID,
+  steam64Id: STEAM64_ID,
   winrate: 0.4333,
   totalMatches: 3662,
   ranks: { premier: 26235, faceit: 10, faceitElo: 3555, leetify: 2.68 },
@@ -33,6 +35,7 @@ const matchesEvent: MatchesImportedEvent = {
   eventId: 'evt-2',
   occurredAt: '2026-12-08T12:00:00.000Z',
   userId: USER_ID,
+  steam64Id: STEAM64_ID,
   matches: [match],
 };
 
@@ -47,14 +50,14 @@ describe('event listeners', () => {
   let stats: {
     upsertProfile: ReturnType<typeof vi.fn>;
     addMatches: ReturnType<typeof vi.fn>;
-    deleteUser: ReturnType<typeof vi.fn>;
+    deletePlayer: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
     stats = {
       upsertProfile: vi.fn().mockResolvedValue(true),
       addMatches: vi.fn().mockResolvedValue(undefined),
-      deleteUser: vi.fn().mockResolvedValue(undefined),
+      deletePlayer: vi.fn().mockResolvedValue(undefined),
     };
   });
 
@@ -94,7 +97,10 @@ describe('event listeners', () => {
     it.each([
       ['not an object', 'hello'],
       ['null', null],
-      ['userId not a UUID', { ...profileEvent, userId: '76561198034202275' }],
+      ['steam64Id missing (older publisher)', { ...profileEvent, steam64Id: undefined }],
+      ['steam64Id too short', { ...profileEvent, steam64Id: '7656119803420227' }],
+      ['steam64Id as a number (loses precision)', { ...profileEvent, steam64Id: Number(STEAM64_ID) }],
+      ['steam64Id with the wrong prefix', { ...profileEvent, steam64Id: '12345678901234567' }],
       ['winrate above 1', { ...profileEvent, winrate: 43.33 }],
       ['totalMatches negative', { ...profileEvent, totalMatches: -1 }],
       ['ranks missing', { ...profileEvent, ranks: undefined }],
@@ -122,7 +128,7 @@ describe('event listeners', () => {
 
     it('stores the matches and acks', async () => {
       await expect(listener().handle(matchesEvent)).resolves.toBeUndefined();
-      expect(stats.addMatches).toHaveBeenCalledWith(USER_ID, [match]);
+      expect(stats.addMatches).toHaveBeenCalledWith(STEAM64_ID, [match]);
     });
 
     it('accepts the new optional per-match fields', async () => {
@@ -141,7 +147,7 @@ describe('event listeners', () => {
         tLeetifyRating: 0.062,
       };
       await expect(listener().handle({ ...matchesEvent, matches: [detailed] })).resolves.toBeUndefined();
-      expect(stats.addMatches).toHaveBeenCalledWith(USER_ID, [detailed]);
+      expect(stats.addMatches).toHaveBeenCalledWith(STEAM64_ID, [detailed]);
     });
 
     it('accepts an empty match list', async () => {
@@ -149,7 +155,8 @@ describe('event listeners', () => {
     });
 
     it.each([
-      ['userId missing', { ...matchesEvent, userId: undefined }],
+      ['steam64Id missing (older publisher)', { ...matchesEvent, steam64Id: undefined }],
+      ['steam64Id not digits', { ...matchesEvent, steam64Id: '7656119803420227x' }],
       ['matches not an array', { ...matchesEvent, matches: 'm1' }],
       ['unknown outcome', { ...matchesEvent, matches: [{ ...match, outcome: 'draw' }] }],
       ['map name too long for the column', { ...matchesEvent, matches: [{ ...match, mapName: 'x'.repeat(33) }] }],
@@ -170,21 +177,27 @@ describe('event listeners', () => {
     });
   });
 
-  describe('UserDeletedListener', () => {
-    const listener = () => new UserDeletedListener(stats as unknown as StatsService);
-    const event: UserDeletedEvent = { eventId: 'evt-3', occurredAt: '2026-12-08T12:00:00.000Z', userId: USER_ID };
+  describe('PlayerUnlinkedListener', () => {
+    const listener = () => new PlayerUnlinkedListener(stats as unknown as StatsService);
+    const event: PlayerUnlinkedEvent = { eventId: 'evt-3', occurredAt: '2026-12-08T12:00:00.000Z', steam64Id: STEAM64_ID };
 
-    it("deletes the user's stats and acks", async () => {
+    it("deletes that player's stats and acks", async () => {
       await expect(listener().handle(event)).resolves.toBeUndefined();
-      expect(stats.deleteUser).toHaveBeenCalledWith(USER_ID);
+      expect(stats.deletePlayer).toHaveBeenCalledWith(STEAM64_ID);
     });
 
-    it('invalid userId → dead-letter', async () => {
-      expectDeadLettered(await listener().handle({ ...event, userId: 'not-a-uuid' }), stats.deleteUser);
+    it.each([
+      ['not an object', 'hello'],
+      ['null', null],
+      ['steam64Id missing', { ...event, steam64Id: undefined }],
+      ['a user id instead of a Steam64 ID', { ...event, steam64Id: USER_ID }],
+      ['steam64Id as a number', { ...event, steam64Id: Number(STEAM64_ID) }],
+    ])('invalid message (%s) → dead-letter, nothing deleted', async (_, bad) => {
+      expectDeadLettered(await listener().handle(bad), stats.deletePlayer);
     });
 
     it('database error → throws so the deletion is retried from the dead-letter queue, not lost', async () => {
-      stats.deleteUser.mockRejectedValue(new Error('connection refused'));
+      stats.deletePlayer.mockRejectedValue(new Error('connection refused'));
       await expect(listener().handle(event)).rejects.toThrow('connection refused');
     });
   });

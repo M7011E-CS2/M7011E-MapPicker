@@ -3,14 +3,14 @@ import { Column, Entity, PrimaryColumn } from 'typeorm';
 import { numericTransformer } from './numeric.transformer.js';
 
 /**
- * Maps to `player_matches` (migrations CreateStats and AddDetailedStats).
- * One row per (user, match), from the user's point of view.
+ * Maps to `player_matches` (migrations CreateStats, AddDetailedStats and KeyStatsOnSteam64Id).
+ * One row per (player, match), from the player's point of view.
  */
 @Entity('player_matches')
 export class PlayerMatch {
-  /** Keycloak `sub`. */
-  @PrimaryColumn({ name: 'user_id', type: 'uuid' })
-  userId: string;
+  /** The player's Steam64 ID (17 digits, kept as a string: too long for an exact JS number). */
+  @PrimaryColumn({ name: 'steam64_id', type: 'varchar', length: 17 })
+  steam64Id: string;
 
   /** Leetify's match id. */
   @PrimaryColumn({ name: 'match_id', type: 'varchar', length: 64 })

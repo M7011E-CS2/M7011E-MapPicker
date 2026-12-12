@@ -26,7 +26,8 @@ curl localhost:3002/health
 | Direction | Routing key        | Payload (`packages/contracts`) |
 |-----------|--------------------|--------------------------------|
 | consumes  | `import.requested` | `ImportRequestedEvent` `{ userId, steam64Id }` |
-| publishes | `profile.imported` | `ProfileImportedEvent` `{ userId, winrate, totalMatches, ranks }` |
+| publishes | `profile.imported` | `ProfileImportedEvent` `{ userId, steam64Id, winrate, totalMatches, ranks, skillRatings }` |
+| publishes | `matches.imported` | `MatchesImportedEvent` `{ userId, steam64Id, matches }` |
 
 Queue `leetify-service.import-requested` (durable, dead-letters to `mappick.dlx`).
 

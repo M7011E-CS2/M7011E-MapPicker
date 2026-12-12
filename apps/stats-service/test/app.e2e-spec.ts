@@ -1,4 +1,4 @@
-import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
+import { AmqpConnection, Nack } from '@golevelup/nestjs-rabbitmq';
 import { Global, type INestApplication, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
@@ -12,18 +12,22 @@ import { AppModule } from './../src/app.module.js';
 import { configureApp } from './../src/app.setup.js';
 import { MatchesImportedListener } from './../src/events/matches-imported.listener.js';
 import { ProfileImportedListener } from './../src/events/profile-imported.listener.js';
-import { UserDeletedListener } from './../src/events/user-deleted.listener.js';
+import { PlayerUnlinkedListener } from './../src/events/player-unlinked.listener.js';
 import { MessagingModule } from './../src/messaging/messaging.module.js';
 
 /**
  * Integration test: the whole app against a REAL Postgres 17 (Testcontainers, needs Docker).
  * Migrations, upserts and the per-map GROUP BY run exactly as in production.
- * Fakes: RabbitMQ (listeners are called directly) and Keycloak (tokens signed with a test key).
+ * Fakes: RabbitMQ (listeners are called directly) and Keycloak (tokens signed with a test key,
+ * carrying the `steam64_id` claim that user-service adds in the real realm).
  */
 
 const ISSUER = 'https://keycloak.test/realms/mappick';
-const ALICE = 'b6f1c7e2-0000-4000-8000-000000000001';
-const BOB = 'b6f1c7e2-0000-4000-8000-000000000002';
+/** Players are Steam64 IDs: stats-service stores no Keycloak user ids. */
+const ALICE = '76561198000000001';
+const BOB = '76561198000000002';
+/** A Keycloak `sub`. Only the token carries it; nothing is stored under it. */
+const SOME_USER = 'b6f1c7e2-0000-4000-8000-000000000001';
 
 /** Replaces MessagingModule: nothing subscribes to real queues. */
 @Global()
@@ -34,15 +38,16 @@ const BOB = 'b6f1c7e2-0000-4000-8000-000000000002';
 class FakeMessagingModule {}
 
 function profileEvent(
-  userId: string,
+  steam64Id: string,
   occurredAt: string,
   winrate: number,
   competitive = [{ mapName: 'de_inferno', rank: 17 }],
 ): ProfileImportedEvent {
   return {
-    eventId: `${userId}@${Date.parse(occurredAt)}`, // unique per user and time, ≤ 64 chars
+    eventId: `${steam64Id}@${Date.parse(occurredAt)}`, // unique per player and time, ≤ 64 chars
     occurredAt,
-    userId,
+    userId: SOME_USER,
+    steam64Id,
     winrate,
     totalMatches: 3662,
     ranks: { premier: 26235, faceit: null, faceitElo: null, leetify: 2.68, wingman: 18, renown: null, competitive },
@@ -93,8 +98,8 @@ function oldMatch(matchId: string, mapName: string): ImportedMatch {
   };
 }
 
-function matchesEvent(userId: string, matches: ImportedMatch[]): MatchesImportedEvent {
-  return { eventId: `matches-${userId}`, occurredAt: '2026-12-08T12:00:00.000Z', userId, matches };
+function matchesEvent(steam64Id: string, matches: ImportedMatch[]): MatchesImportedEvent {
+  return { eventId: `matches-${steam64Id}`, occurredAt: '2026-12-08T12:00:00.000Z', userId: SOME_USER, steam64Id, matches };
 }
 
 describe('stats-service (e2e, real Postgres)', () => {
@@ -103,10 +108,11 @@ describe('stats-service (e2e, real Postgres)', () => {
   let privateKey: CryptoKey;
   let profiles: ProfileImportedListener;
   let matches: MatchesImportedListener;
-  let deletions: UserDeletedListener;
+  let unlinks: PlayerUnlinkedListener;
 
-  const tokenFor = (userId: string) =>
-    new SignJWT({ sub: userId })
+  /** A token for a user who linked this Steam64 ID; null = no Steam ID linked (no claim). */
+  const tokenFor = (steam64Id: string | null) =>
+    new SignJWT(steam64Id === null ? { sub: SOME_USER } : { sub: SOME_USER, steam64_id: steam64Id })
       .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
       .setIssuer(ISSUER)
       .setIssuedAt()
@@ -136,7 +142,7 @@ describe('stats-service (e2e, real Postgres)', () => {
 
     profiles = app.get(ProfileImportedListener);
     matches = app.get(MatchesImportedListener);
-    deletions = app.get(UserDeletedListener);
+    unlinks = app.get(PlayerUnlinkedListener);
   });
 
   afterAll(async () => {
@@ -163,12 +169,48 @@ describe('stats-service (e2e, real Postgres)', () => {
 
     it('GET /me/maps → 401 with a token that is not from our Keycloak', async () => {
       const foreignKey = (await generateKeyPair('RS256')).privateKey;
-      const forged = await new SignJWT({ sub: ALICE })
+      const forged = await new SignJWT({ sub: SOME_USER, steam64_id: ALICE })
         .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
         .setIssuer(ISSUER)
         .setExpirationTime('5m')
         .sign(foreignKey);
       await request(app.getHttpServer()).get('/me/maps').set('Authorization', `Bearer ${forged}`).expect(401);
+    });
+
+    it.each(['/me', '/me/history', '/me/maps', '/me/matches'])(
+      'GET %s → 404 "No Steam ID linked" with a valid token without the steam64_id claim',
+      async (path) => {
+        await profiles.handle(profileEvent(ALICE, '2026-12-08T12:00:00.000Z', 0.5)); // data exists, but not for "no one"
+        const res = await request(app.getHttpServer())
+          .get(path)
+          .set('Authorization', `Bearer ${await tokenFor(null)}`)
+          .expect(404);
+        expect(res.body.message).toBe('No Steam ID linked');
+      },
+    );
+
+    it('a malformed steam64_id claim counts as no Steam ID linked (404, not 500)', async () => {
+      await request(app.getHttpServer())
+        .get('/me/maps')
+        .set('Authorization', `Bearer ${await tokenFor('not-a-steam-id')}`)
+        .expect(404);
+    });
+  });
+
+  describe('invalid events (failure tests)', () => {
+    it('profile.imported without steam64Id → Nack(false) (dead-letter), nothing stored', async () => {
+      const { steam64Id, ...withoutSteamId } = profileEvent(ALICE, '2026-12-08T12:00:00.000Z', 0.5);
+      void steam64Id;
+      const result = await profiles.handle(withoutSteamId);
+      expect(result).toBeInstanceOf(Nack);
+      expect((result as Nack).requeue).toBe(false);
+      expect(await app.get(DataSource).query('SELECT 1 FROM player_profiles')).toEqual([]);
+    });
+
+    it('matches.imported with a malformed steam64Id → Nack(false), nothing stored', async () => {
+      const result = await matches.handle({ ...matchesEvent(ALICE, [match('m1', 'de_inferno', 'win')]), steam64Id: '123' });
+      expect(result).toBeInstanceOf(Nack);
+      expect(await app.get(DataSource).query('SELECT 1 FROM player_matches')).toEqual([]);
     });
   });
 
@@ -409,12 +451,13 @@ describe('stats-service (e2e, real Postgres)', () => {
     });
   });
 
-  it("user.deleted removes the user's profile, history, ranks and matches, and nobody else's", async () => {
+  it("player.unlinked removes that player's profile, history, ranks and matches, and nobody else's", async () => {
     await profiles.handle(profileEvent(ALICE, '2026-12-08T12:00:00.000Z', 0.5));
     await matches.handle(matchesEvent(ALICE, [match('m1', 'de_inferno', 'win')]));
     await profiles.handle(profileEvent(BOB, '2026-12-08T12:00:00.000Z', 0.5));
+    await matches.handle(matchesEvent(BOB, [match('m1', 'de_inferno', 'loss')]));
 
-    await deletions.handle({ eventId: 'del-1', occurredAt: '2026-12-08T14:00:00.000Z', userId: ALICE });
+    await unlinks.handle({ eventId: 'unlink-1', occurredAt: '2026-12-08T14:00:00.000Z', steam64Id: ALICE });
 
     const alice = `Bearer ${await tokenFor(ALICE)}`;
     await request(app.getHttpServer()).get('/me').set('Authorization', alice).expect(404);
@@ -422,7 +465,47 @@ describe('stats-service (e2e, real Postgres)', () => {
     await request(app.getHttpServer()).get('/me/history').set('Authorization', alice).expect(200).expect([]);
     await request(app.getHttpServer()).get('/me/matches').set('Authorization', alice).expect(200).expect([]);
     const db = app.get(DataSource);
-    expect(await db.query('SELECT 1 FROM player_competitive_ranks WHERE user_id = $1', [ALICE])).toEqual([]);
-    await request(app.getHttpServer()).get('/me').set('Authorization', `Bearer ${await tokenFor(BOB)}`).expect(200);
+    expect(await db.query('SELECT 1 FROM player_competitive_ranks WHERE steam64_id = $1', [ALICE])).toEqual([]);
+    const bob = `Bearer ${await tokenFor(BOB)}`;
+    await request(app.getHttpServer()).get('/me').set('Authorization', bob).expect(200);
+    const bobMaps = await request(app.getHttpServer()).get('/me/maps').set('Authorization', bob).expect(200);
+    expect(bobMaps.body).toEqual([expect.objectContaining({ mapName: 'de_inferno', matches: 1 })]);
+  });
+
+  it('migration KeyStatsOnSteam64Id: down() restores user_id, up() again restores steam64_id', async () => {
+    const db = app.get(DataSource);
+    /** "table.column:type" for every user_id / steam64_id column. */
+    const keyColumns = async (): Promise<string[]> => {
+      const columns: Array<{ table_name: string; column_name: string; data_type: string; character_maximum_length: number | null }> =
+        await db.query(
+          `SELECT table_name, column_name, data_type, character_maximum_length FROM information_schema.columns
+            WHERE column_name IN ('user_id', 'steam64_id') ORDER BY table_name`,
+        );
+      return columns.map((c) => {
+        const length = c.character_maximum_length === null ? '' : `(${c.character_maximum_length})`;
+        return `${c.table_name}.${c.column_name}:${c.data_type}${length}`;
+      });
+    };
+    const steam64Columns = [
+      'player_competitive_ranks.steam64_id:character varying(17)',
+      'player_matches.steam64_id:character varying(17)',
+      'player_profiles.steam64_id:character varying(17)',
+      'profile_snapshots.steam64_id:character varying(17)',
+    ];
+    expect(await keyColumns()).toEqual(steam64Columns);
+
+    await db.undoLastMigration();
+    expect(await keyColumns()).toEqual([
+      'player_competitive_ranks.user_id:uuid',
+      'player_matches.user_id:uuid',
+      'player_profiles.user_id:uuid',
+      'profile_snapshots.user_id:uuid',
+    ]);
+
+    await db.runMigrations();
+    expect(await keyColumns()).toEqual(steam64Columns);
+    // The app still works on the re-created schema.
+    await profiles.handle(profileEvent(ALICE, '2026-12-08T12:00:00.000Z', 0.5));
+    await request(app.getHttpServer()).get('/me').set('Authorization', `Bearer ${await tokenFor(ALICE)}`).expect(200);
   });
 });

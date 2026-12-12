@@ -33,7 +33,7 @@ const STEAM64_ID = /^\d{17}$/;
  * - Leetify unavailable / other → throw → nack → dead-letter queue (the client already retried)
  *
  * Idempotent: handling the same event twice only publishes the same data again.
- * Consumers overwrite profiles by userId and skip matches they already stored.
+ * Consumers overwrite profiles by steam64Id and skip matches they already stored.
  */
 @Injectable()
 export class ImportRequestedListener {
@@ -74,6 +74,7 @@ export class ImportRequestedListener {
       eventId: randomUUID(),
       occurredAt,
       userId: event.userId,
+      steam64Id: event.steam64Id,
       winrate: profile.winrate,
       totalMatches: profile.total_matches,
       ranks: toPlayerRanks(profile.ranks),
@@ -88,6 +89,7 @@ export class ImportRequestedListener {
         eventId: randomUUID(),
         occurredAt,
         userId: event.userId,
+        steam64Id: event.steam64Id,
         matches,
       };
       await this.amqp.publish(EXCHANGE, Events.MatchesImported, matchesImported, { persistent: true });

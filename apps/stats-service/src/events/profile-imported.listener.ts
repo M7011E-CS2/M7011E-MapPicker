@@ -5,11 +5,11 @@ import { StatsService } from '../stats/stats.service.js';
 import { isProfileImported } from './event-validation.js';
 
 /**
- * Handles `profile.imported` (from leetify-service): store the user's Leetify profile.
+ * Handles `profile.imported` (from leetify-service): store the player's Leetify profile (upsert by steam64Id).
  *
  * - success            → upsert, then ack (return)
  * - older than stored  → ack, nothing changes (out-of-order delivery)
- * - invalid message    → Nack(false): straight to the dead-letter queue
+ * - invalid message    → Nack(false): straight to the dead-letter queue (also: no valid steam64Id)
  * - database error     → throw → nack → dead-letter queue
  *
  * Idempotent: the same event twice writes the same row (AGENTS.md rule 5).

@@ -2,7 +2,7 @@ import { Column, Entity, PrimaryColumn } from 'typeorm';
 import { numericTransformer } from './numeric.transformer.js';
 
 /**
- * Maps to `profile_snapshots` (migrations/1765281600000-AddDetailedStats.ts): one row per
+ * Maps to `profile_snapshots` (migrations AddDetailedStats and KeyStatsOnSteam64Id): one row per
  * profile.imported event, so ranks and ratings can be shown over time. Values are Leetify's own.
  */
 @Entity('profile_snapshots')
@@ -11,9 +11,9 @@ export class ProfileSnapshot {
   @PrimaryColumn({ name: 'event_id', type: 'varchar', length: 64 })
   eventId: string;
 
-  /** Keycloak `sub`. */
-  @Column({ name: 'user_id', type: 'uuid' })
-  userId: string;
+  /** The player's Steam64 ID (17 digits, kept as a string: too long for an exact JS number). */
+  @Column({ name: 'steam64_id', type: 'varchar', length: 17 })
+  steam64Id: string;
 
   /** The event's occurredAt: when Leetify reported these values. */
   @Column({ name: 'taken_at', type: 'timestamptz' })

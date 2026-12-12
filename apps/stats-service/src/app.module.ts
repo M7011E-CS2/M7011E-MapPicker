@@ -8,6 +8,7 @@ import { HealthController } from './health/health.controller.js';
 import { MessagingModule } from './messaging/messaging.module.js';
 import { CreateStats1765195200000 } from './migrations/1765195200000-CreateStats.js';
 import { AddDetailedStats1765281600000 } from './migrations/1765281600000-AddDetailedStats.js';
+import { KeyStatsOnSteam64Id1797076800000 } from './migrations/1797076800000-KeyStatsOnSteam64Id.js';
 import { CompetitiveRank } from './stats/competitive-rank.entity.js';
 import { PlayerMatch } from './stats/player-match.entity.js';
 import { PlayerProfile } from './stats/player-profile.entity.js';
@@ -17,7 +18,8 @@ import { StatsModule } from './stats/stats.module.js';
 /**
  * stats-service: stores each player's Leetify profile and recent matches in its own
  * Postgres database (AGENTS.md rule 1) and serves the caller's per-map stats.
- * Data arrives as RabbitMQ events (profile.imported, matches.imported, user.deleted).
+ * Everything is keyed on the player's Steam64 ID; no Keycloak user ids are stored.
+ * Data arrives as RabbitMQ events (profile.imported, matches.imported, player.unlinked).
  */
 @Module({
   imports: [
@@ -29,7 +31,7 @@ import { StatsModule } from './stats/stats.module.js';
         type: 'postgres',
         url: config.getOrThrow<string>('DATABASE_URL'), // fail fast if missing
         entities: [PlayerProfile, PlayerMatch, CompetitiveRank, ProfileSnapshot],
-        migrations: [CreateStats1765195200000, AddDetailedStats1765281600000],
+        migrations: [CreateStats1765195200000, AddDetailedStats1765281600000, KeyStatsOnSteam64Id1797076800000],
         migrationsRun: true, // apply pending migrations on startup
         synchronize: false, // never let TypeORM change the schema on its own
       }),
