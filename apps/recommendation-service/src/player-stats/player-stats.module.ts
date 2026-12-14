@@ -1,13 +1,17 @@
 import { Module } from '@nestjs/common';
+import { PlayerStatsListener } from './player-stats.listener.js';
+import { PlayerStatsStore } from './player-stats.store.js';
 
 /**
- * Read model of each player's wins/losses per map, kept in Redis.
+ * Redis copy of each player's wins/losses per map, fed by events from stats-service:
+ * - map_winrate.updated → store the newest snapshot
+ * - player.unlinked     → delete the player's copy (GDPR)
  *
- * TODO:
- * - consume the stats event from stats-service (payload type in packages/contracts)
- * - store it in Redis, overwriting by userId (idempotent)
- * - handle user.deleted (GDPR): delete the player's stats
- * - export a service that returns stats for a list of userIds
+ * Other modules (ranking, lobby) read it through PlayerStatsStore.getMany().
+ * (REDIS_CLIENT comes from the global RedisModule, AmqpConnection from MessagingModule.)
  */
-@Module({})
+@Module({
+  providers: [PlayerStatsStore, PlayerStatsListener],
+  exports: [PlayerStatsStore],
+})
 export class PlayerStatsModule {}
