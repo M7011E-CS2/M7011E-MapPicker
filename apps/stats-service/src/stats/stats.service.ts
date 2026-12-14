@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import type { ImportedMatch, ProfileImportedEvent } from 'contracts';
+import type { ImportedMatch, MapStatsSnapshot, ProfileImportedEvent } from 'contracts';
 import { DataSource, Repository } from 'typeorm';
 import { CompetitiveRank } from './competitive-rank.entity.js';
 import { PlayerMatch } from './player-match.entity.js';
@@ -306,6 +306,12 @@ export class StatsService {
       multi5k: r.multi5k,
       lastPlayedAt: r.last_played_at,
     }));
+  }
+
+  /** The win/loss counts per map that map_winrate.updated carries (same query and order as mapStats). */
+  async mapSnapshots(steam64Id: string): Promise<MapStatsSnapshot[]> {
+    const maps = await this.mapStats(steam64Id);
+    return maps.map(({ mapName, matches, wins, losses, ties }) => ({ mapName, matches, wins, losses, ties }));
   }
 
   /**

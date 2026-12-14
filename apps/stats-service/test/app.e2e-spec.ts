@@ -3,7 +3,7 @@ import { Global, type INestApplication, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { JWT_KEY_SET } from 'auth';
-import type { ImportedMatch, MatchesImportedEvent, ProfileImportedEvent } from 'contracts';
+import { EXCHANGE, Events, type ImportedMatch, type MatchesImportedEvent, type ProfileImportedEvent } from 'contracts';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
@@ -475,6 +475,39 @@ describe('stats-service (e2e, real Postgres)', () => {
         .set('Authorization', `Bearer ${await token()}`)
         .expect(200);
       expect(res.body).toEqual([]);
+    });
+  });
+
+  describe('map_winrate.updated (published after matches.imported)', () => {
+    it("carries the player's full per-map totals from the real database, most played first", async () => {
+      const amqp = app.get(AmqpConnection);
+      const publish = amqp.publish as ReturnType<typeof vi.fn>;
+      await matches.handle(matchesEvent(ALICE, [match('m1', 'de_inferno', 'win'), match('m2', 'de_nuke', 'tie')]));
+      publish.mockClear();
+
+      // A second import: one duplicate (m2) and one new match. The event has the totals, not the delta.
+      const second = matchesEvent(ALICE, [match('m2', 'de_nuke', 'tie'), match('m3', 'de_inferno', 'loss')]);
+      await matches.handle({ ...second, eventId: 'matches-2' });
+
+      expect(publish).toHaveBeenCalledTimes(1);
+      const [exchange, routingKey, payload, options] = publish.mock.calls[0];
+      expect([exchange, routingKey, options]).toEqual([EXCHANGE, Events.MapWinrateUpdated, { persistent: true }]);
+      expect(payload).toEqual({
+        eventId: expect.any(String),
+        occurredAt: expect.any(String),
+        steam64Id: ALICE,
+        maps: [
+          { mapName: 'de_inferno', matches: 2, wins: 1, losses: 1, ties: 0 },
+          { mapName: 'de_nuke', matches: 1, wins: 0, losses: 0, ties: 1 },
+        ],
+      });
+    });
+
+    it('nothing is published for an invalid matches.imported', async () => {
+      const publish = app.get(AmqpConnection).publish as ReturnType<typeof vi.fn>;
+      publish.mockClear();
+      await matches.handle({ ...matchesEvent(ALICE, [match('m1', 'de_inferno', 'win')]), steam64Id: '123' });
+      expect(publish).not.toHaveBeenCalled();
     });
   });
 

@@ -178,10 +178,39 @@ stats-service has no write endpoints. Its data arrives through these events on t
 | Event | Effect |
 |---|---|
 | `profile.imported` | Adds a history snapshot; updates the latest profile and competitive ranks if the event is newer |
-| `matches.imported` | Stores the matches; duplicates are skipped (idempotent) |
+| `matches.imported` | Stores the matches; duplicates are skipped (idempotent). Then publishes `map_winrate.updated` |
 | `player.unlinked` | Deletes everything stored for that Steam64 ID (GDPR) |
 
 Invalid messages are dead-lettered without retry.
+
+## Events published (RabbitMQ)
+
+| Event | When | Consumer |
+|---|---|---|
+| `map_winrate.updated` | After every successful `matches.imported` | recommendation-service |
+
+`map_winrate.updated` (`MapWinrateUpdatedEvent` in `packages/contracts`) carries the player's **full current**
+per-map totals, most played map first, not only what changed:
+
+```json
+{
+  "eventId": "3f1c…",
+  "occurredAt": "2026-12-14T12:00:00.000Z",
+  "steam64Id": "76561198034202275",
+  "maps": [
+    { "mapName": "de_inferno", "matches": 2, "wins": 1, "losses": 1, "ties": 0 },
+    { "mapName": "de_nuke", "matches": 1, "wins": 0, "losses": 0, "ties": 1 }
+  ]
+}
+```
+
+- **Consumers overwrite** what they hold for that `steam64Id`. A duplicate delivery is harmless;
+  use `occurredAt` to skip an event older than the one already applied.
+- **Published only after the matches are stored**, as a persistent message. If publishing fails,
+  the incoming `matches.imported` goes to the dead-letter queue. Replaying it skips the stored
+  matches and publishes again.
+- **Deletion is not sent as `map_winrate.updated`.** Consumers that keep player data should listen to
+  `player.unlinked` themselves.
 
 ## Known gap
 

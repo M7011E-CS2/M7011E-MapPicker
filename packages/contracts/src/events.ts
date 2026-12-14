@@ -8,6 +8,7 @@ export const Events = {
   ProfileImported: 'profile.imported',
   MatchesImported: 'matches.imported',
   PlayerUnlinked: 'player.unlinked',
+  MapWinrateUpdated: 'map_winrate.updated',
 } as const;
 
 export interface EventEnvelope {
@@ -120,4 +121,25 @@ export interface PlayerRanks {
 export interface CompetitiveRank {
   mapName: string;           // e.g. "de_inferno"
   rank: number;              // CS2 Competitive skill group, as Leetify reports it
+}
+
+/**
+ * A player's per-map win/loss record changed (new matches were stored).
+ * Publisher: stats-service, after every successful matches.imported. Consumer: recommendation-service.
+ * Carries counts, not a rate: the consumer computes winrate as wins / matches.
+ * Carries the player's FULL current per-map totals, not only what changed: consumers overwrite
+ * what they have for this steam64Id. A duplicate is harmless; use occurredAt to skip an older event.
+ */
+export interface MapWinrateUpdatedEvent extends EventEnvelope {
+  steam64Id: string;         // 17 digits; the player the stats belong to
+  maps: MapStatsSnapshot[];  // most played map first; [] = no matches stored
+}
+
+/** The player's totals on one map, counted by stats-service from the stored match outcomes. */
+export interface MapStatsSnapshot {
+  mapName: string;           // e.g. "de_inferno"
+  matches: number;           // wins + losses + ties
+  wins: number;
+  losses: number;
+  ties: number;
 }

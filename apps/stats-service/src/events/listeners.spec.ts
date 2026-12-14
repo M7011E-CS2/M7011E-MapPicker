@@ -1,4 +1,5 @@
-import { Nack } from '@golevelup/nestjs-rabbitmq';
+import { type AmqpConnection, Nack } from '@golevelup/nestjs-rabbitmq';
+import { EXCHANGE, Events } from 'contracts';
 import type { ImportedMatch, MatchesImportedEvent, PlayerUnlinkedEvent, ProfileImportedEvent } from 'contracts';
 import type { StatsService } from '../stats/stats.service.js';
 import { MatchesImportedListener } from './matches-imported.listener.js';
@@ -51,14 +52,18 @@ describe('event listeners', () => {
     upsertProfile: ReturnType<typeof vi.fn>;
     addMatches: ReturnType<typeof vi.fn>;
     deletePlayer: ReturnType<typeof vi.fn>;
+    mapSnapshots: ReturnType<typeof vi.fn>;
   };
+  let amqp: { publish: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     stats = {
       upsertProfile: vi.fn().mockResolvedValue(true),
       addMatches: vi.fn().mockResolvedValue(undefined),
       deletePlayer: vi.fn().mockResolvedValue(undefined),
+      mapSnapshots: vi.fn().mockResolvedValue([{ mapName: 'de_inferno', matches: 1, wins: 1, losses: 0, ties: 0 }]),
     };
+    amqp = { publish: vi.fn().mockResolvedValue(true) };
   });
 
   describe('ProfileImportedListener', () => {
@@ -124,11 +129,41 @@ describe('event listeners', () => {
   });
 
   describe('MatchesImportedListener', () => {
-    const listener = () => new MatchesImportedListener(stats as unknown as StatsService);
+    const listener = () => new MatchesImportedListener(stats as unknown as StatsService, amqp as unknown as AmqpConnection);
 
     it('stores the matches and acks', async () => {
       await expect(listener().handle(matchesEvent)).resolves.toBeUndefined();
       expect(stats.addMatches).toHaveBeenCalledWith(STEAM64_ID, [match]);
+    });
+
+    it('publishes map_winrate.updated (persistent) with the per-map totals, after the matches are stored', async () => {
+      await listener().handle(matchesEvent);
+
+      expect(stats.mapSnapshots).toHaveBeenCalledWith(STEAM64_ID);
+      expect(amqp.publish).toHaveBeenCalledWith(
+        EXCHANGE,
+        Events.MapWinrateUpdated,
+        {
+          eventId: expect.any(String),
+          occurredAt: expect.any(String),
+          steam64Id: STEAM64_ID,
+          maps: [{ mapName: 'de_inferno', matches: 1, wins: 1, losses: 0, ties: 0 }],
+        },
+        { persistent: true },
+      );
+      // Stored first, then counted, then published.
+      expect(stats.addMatches.mock.invocationCallOrder[0]).toBeLessThan(stats.mapSnapshots.mock.invocationCallOrder[0]);
+      expect(stats.mapSnapshots.mock.invocationCallOrder[0]).toBeLessThan(amqp.publish.mock.invocationCallOrder[0]);
+      const published = amqp.publish.mock.calls[0][2];
+      expect(Number.isNaN(Date.parse(published.occurredAt))).toBe(false);
+      expect(published.eventId).not.toBe(matchesEvent.eventId); // a new event, not a copy
+    });
+
+    it('the same matches.imported twice publishes twice, each with its own eventId', async () => {
+      await listener().handle(matchesEvent);
+      await listener().handle(matchesEvent);
+      expect(amqp.publish).toHaveBeenCalledTimes(2);
+      expect(amqp.publish.mock.calls[0][2].eventId).not.toBe(amqp.publish.mock.calls[1][2].eventId);
     });
 
     it('accepts the new optional per-match fields', async () => {
@@ -169,11 +204,18 @@ describe('event listeners', () => {
       ['more matches than one event may carry', { ...matchesEvent, matches: Array.from({ length: 1001 }, () => match) }],
     ])('invalid message (%s) → dead-letter, nothing stored', async (_, bad) => {
       expectDeadLettered(await listener().handle(bad), stats.addMatches);
+      expect(amqp.publish).not.toHaveBeenCalled();
     });
 
-    it('database error → throws so the message goes to the dead-letter queue', async () => {
+    it('database error → throws so the message goes to the dead-letter queue, nothing published', async () => {
       stats.addMatches.mockRejectedValue(new Error('connection refused'));
       await expect(listener().handle(matchesEvent)).rejects.toThrow('connection refused');
+      expect(amqp.publish).not.toHaveBeenCalled();
+    });
+
+    it('publish error → throws so the message goes to the dead-letter queue (not acked)', async () => {
+      amqp.publish.mockRejectedValue(new Error('channel closed'));
+      await expect(listener().handle(matchesEvent)).rejects.toThrow('channel closed');
     });
   });
 

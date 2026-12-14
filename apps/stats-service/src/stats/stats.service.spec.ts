@@ -267,6 +267,39 @@ describe('StatsService', () => {
     });
   });
 
+  describe('mapSnapshots', () => {
+    it('keeps only the win/loss counts per map, in the same order as mapStats', async () => {
+      const row = (map_name: string, matches: number, wins: number, losses: number, ties: number) => ({
+        map_name,
+        matches,
+        wins,
+        losses,
+        ties,
+        kills: 0,
+        deaths: 0,
+        detail_kills: null,
+        headshot_kills: null,
+        total_damage: null,
+        damage_rounds: null,
+        multi3k: 0,
+        multi4k: 0,
+        multi5k: 0,
+        last_played_at: new Date(),
+      });
+      dataSource.query.mockResolvedValue([row('de_inferno', 4, 3, 1, 0), row('de_nuke', 2, 0, 1, 1)]);
+
+      await expect(service.mapSnapshots(STEAM64_ID)).resolves.toEqual([
+        { mapName: 'de_inferno', matches: 4, wins: 3, losses: 1, ties: 0 },
+        { mapName: 'de_nuke', matches: 2, wins: 0, losses: 1, ties: 1 },
+      ]);
+    });
+
+    it('returns [] when the player has no matches', async () => {
+      dataSource.query.mockResolvedValue([]);
+      await expect(service.mapSnapshots(STEAM64_ID)).resolves.toEqual([]);
+    });
+  });
+
   describe('findProfile', () => {
     it('returns null when nothing is imported, without loading ranks', async () => {
       profiles.findOneBy.mockResolvedValue(null);
