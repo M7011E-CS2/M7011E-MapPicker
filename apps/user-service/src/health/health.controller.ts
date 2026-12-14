@@ -1,14 +1,35 @@
-import { Controller } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { Controller, Get, HttpCode, HttpStatus } from '@nestjs/common';
+import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { InjectDataSource } from '@nestjs/typeorm';
 import { Public } from 'auth';
+import { DataSource } from 'typeorm';
 
 /**
  * Liveness/readiness endpoint used by Kubernetes probes.
  * Public by design (AGENTS.md: only /health and /metrics are unauthenticated).
+ *
+ * Always 200 (same as stats-service): a liveness failure restarts the pod, which would not
+ * fix a Postgres outage. The database field shows the state for debugging.
  */
 @ApiTags('health')
 @Public()
 @Controller('health')
 export class HealthController {
-  // TODO: GET /health
+  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+
+  @Get()
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ description: 'The service is running', schema: { example: { status: 'ok', database: 'up' } } })
+  async check(): Promise<{ status: string; database: 'up' | 'down' }> {
+    return { status: 'ok', database: (await this.databaseIsUp()) ? 'up' : 'down' };
+  }
+
+  private async databaseIsUp(): Promise<boolean> {
+    try {
+      await this.dataSource.query('SELECT 1');
+      return true;
+    } catch {
+      return false;
+    }
+  }
 }

@@ -7,6 +7,7 @@ import {
   removeAvatar,
   setSteam64Id,
   STEAM64_ID_PATTERN,
+  steamIdErrorMessage,
   uploadAvatar,
   userKeys,
   type Me,
@@ -98,7 +99,7 @@ export function ProfileCard({ me, username, roles }: ProfileCardProps) {
     (upload.error ? avatarErrorMessage(upload.error) : null) ??
     (remove.error ? 'Could not remove your picture. Try again in a moment.' : null)
   const steamError =
-    steamIdError ?? (saveSteamId.error ? 'The server did not accept that Steam64 ID.' : null)
+    steamIdError ?? (saveSteamId.error ? steamIdErrorMessage(saveSteamId.error) : null)
 
   return (
     <section className="rounded-xl border border-border bg-card px-6 py-5 shadow-lg shadow-black/35">
@@ -113,6 +114,9 @@ export function ProfileCard({ me, username, roles }: ProfileCardProps) {
             Member since {new Date(me.createdAt).toLocaleDateString()}
           </p>
           {roles.length > 0 && <p className="text-sm text-muted">Roles: {roles.join(', ')}</p>}
+          <p className="text-sm text-muted">
+            Data processing consent: {me.consentGiven ? 'given' : 'not given'}
+          </p>
         </div>
       </div>
 

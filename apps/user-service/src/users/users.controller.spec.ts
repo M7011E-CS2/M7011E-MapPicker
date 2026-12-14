@@ -1,17 +1,96 @@
+import { NotFoundException } from '@nestjs/common';
+import type { AuthUser } from 'auth';
+import type { User } from './user.entity.js';
 import { UsersController } from './users.controller.js';
 import type { UsersService } from './users.service.js';
 
 describe('UsersController', () => {
-  let controller: UsersController;
+  const usersService = { findById: vi.fn(), findOrCreate: vi.fn(), onboardingStep: vi.fn(), updateConsent: vi.fn(), updateSteam64Id: vi.fn() };
+  const controller = new UsersController(usersService as unknown as UsersService);
+  const caller: AuthUser = { userId: 'user-1', roles: [] };
 
   beforeEach(() => {
-    const usersService = {} as UsersService;
-    controller = new UsersController(usersService);
+    vi.resetAllMocks();
   });
 
-  it('is defined', () => {
-    expect(controller).toBeDefined();
+  describe('GET /users/me', () => {
+    it('returns the profile with the next onboarding step', async () => {
+      const createdAt = new Date('2026-12-14T12:00:00Z');
+      const profile = { id: 'user-1', avatarKey: null, steam64Id: null, consentGiven: false, createdAt } as User;
+      usersService.findOrCreate.mockResolvedValue(profile);
+      usersService.onboardingStep.mockReturnValue('consent');
+
+      await expect(controller.getMyProfile(caller)).resolves.toEqual({
+        id: 'user-1',
+        avatarUrl: null,
+        steam64Id: null,
+        consentGiven: false,
+        createdAt,
+        onboardingStep: 'consent',
+      });
+      // The ID comes from the token, so the caller always gets (or creates) their own row.
+      expect(usersService.findOrCreate).toHaveBeenCalledWith('user-1');
+    });
   });
 
-  // TODO: tests per endpoint (incl. failure tests: 400, 401, 404)
+  describe('PUT /users/me/consent', () => {
+    it("updates the caller's consent and returns the profile with the next step", async () => {
+      const profile = { id: 'user-1', avatarKey: null, steam64Id: null, consentGiven: true } as User;
+      usersService.updateConsent.mockResolvedValue(profile);
+      usersService.onboardingStep.mockReturnValue('steam64_id');
+
+      const result = await controller.updateMyConsent(caller, { consentGiven: true });
+
+      expect(usersService.updateConsent).toHaveBeenCalledWith('user-1', true);
+      expect(result).toMatchObject({ consentGiven: true, onboardingStep: 'steam64_id' });
+    });
+
+    it('throws 404 when the caller has no user row', async () => {
+      usersService.updateConsent.mockResolvedValue(null);
+
+      await expect(controller.updateMyConsent(caller, { consentGiven: true })).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('PUT /users/me/steam64-id', () => {
+    it("links the caller's Steam64 ID and returns the profile", async () => {
+      const profile = { id: 'user-1', avatarKey: null, steam64Id: '76561198000000000', consentGiven: true } as User;
+      usersService.updateSteam64Id.mockResolvedValue(profile);
+      usersService.onboardingStep.mockReturnValue('done');
+
+      const result = await controller.updateMySteam64Id(caller, { steam64Id: '76561198000000000' });
+
+      expect(usersService.updateSteam64Id).toHaveBeenCalledWith('user-1', '76561198000000000');
+      expect(result).toMatchObject({ steam64Id: '76561198000000000', onboardingStep: 'done' });
+    });
+
+    it('throws 404 when the caller has no user row', async () => {
+      usersService.updateSteam64Id.mockResolvedValue(null);
+
+      await expect(controller.updateMySteam64Id(caller, { steam64Id: '76561198000000000' })).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
+
+  describe('GET /users/me/steam64-id', () => {
+    it("returns the caller's Steam64 ID", async () => {
+      usersService.findById.mockResolvedValue({ id: 'user-1', steam64Id: '76561198000000000' } as User);
+
+      await expect(controller.getMySteam64Id(caller)).resolves.toEqual({ steam64Id: '76561198000000000' });
+      expect(usersService.findById).toHaveBeenCalledWith('user-1');
+    });
+
+    it('returns null when no Steam64 ID is linked yet', async () => {
+      usersService.findById.mockResolvedValue({ id: 'user-1', steam64Id: null } as User);
+
+      await expect(controller.getMySteam64Id(caller)).resolves.toEqual({ steam64Id: null });
+    });
+
+    it('throws 404 when the caller has no user row', async () => {
+      usersService.findById.mockResolvedValue(null);
+
+      await expect(controller.getMySteam64Id(caller)).rejects.toThrow(NotFoundException);
+    });
+  });
 });

@@ -8,7 +8,7 @@ export class User {
   @Column({ name: 'avatar_key', type: 'varchar', length: 255, nullable: true })
   avatarKey: string | null;
 
-  @Column({ name: 'steam64_id', type: 'varchar', length: 17, nullable: true})
+  @Column({ name: 'steam64_id', type: 'varchar', length: 17, nullable: true, unique: true })
   steam64Id: string | null;
 
   @Column({ name: 'consent_given', default: false }) // Used to track if the user has given consent for data processing (rule 10)

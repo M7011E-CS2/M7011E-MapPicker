@@ -1,20 +1,30 @@
 import { useQuery } from '@tanstack/react-query'
-import { listUsersQuery } from '../api/users'
+import { healthQuery } from '../api/users'
 
-type Status = 'checking' | 'online' | 'offline'
+type Status = 'not checked' | 'checking' | 'online' | 'database down' | 'offline'
 
 // Full class strings (not built dynamically) so Tailwind can find them when scanning.
 const badgeStyles: Record<Status, string> = {
+  'not checked': 'bg-elevated text-muted',
   checking: 'bg-elevated text-muted',
   online: 'bg-success/10 text-success',
+  'database down': 'bg-danger/10 text-danger',
   offline: 'bg-danger/10 text-danger',
 }
 
-// Lists the users stored by the user-service (frontend → ingress → service → Postgres).
+/** Calls the user-service's GET /health on click: frontend → ingress → user-service → Postgres. */
 export function UserServiceStatus() {
-  const { data, error, isPending, isFetching, refetch } = useQuery(listUsersQuery())
+  const { data, error, isFetching, refetch } = useQuery(healthQuery())
 
-  const status: Status = isPending ? 'checking' : error ? 'offline' : 'online'
+  const status: Status = isFetching
+    ? 'checking'
+    : error
+      ? 'offline'
+      : data === undefined
+        ? 'not checked'
+        : data.database === 'up'
+          ? 'online'
+          : 'database down'
 
   return (
     <section className="rounded-xl border border-border bg-card px-6 py-5 shadow-lg shadow-black/35 transition-colors hover:bg-card-hover">
@@ -28,25 +38,11 @@ export function UserServiceStatus() {
         </span>
       </div>
 
-      {isPending && <p className="mb-5 font-mono text-xl font-semibold text-muted">Loading…</p>}
       {error && (
         <p className="mb-5 font-mono text-sm font-semibold text-danger" role="alert">
           {error.message}
         </p>
       )}
-      {data !== undefined &&
-        (data.length === 0 ? (
-          <p className="mb-5 text-muted">No users yet.</p>
-        ) : (
-          <ul className="mb-5 divide-y divide-border">
-            {data.map((user) => (
-              // Rendered as text, never as HTML (XSS).
-              <li key={user.id} className="py-2 font-semibold break-words">
-                {user.username}
-              </li>
-            ))}
-          </ul>
-        ))}
 
       <button
         type="button"
@@ -54,7 +50,7 @@ export function UserServiceStatus() {
         disabled={isFetching}
         className="rounded-lg bg-accent px-4 py-2 font-semibold text-white transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
       >
-        {isFetching ? 'Refreshing…' : 'Refresh'}
+        {isFetching ? 'Checking…' : 'Check health'}
       </button>
     </section>
   )
