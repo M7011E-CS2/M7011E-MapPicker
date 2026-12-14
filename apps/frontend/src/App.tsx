@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { KeycloakProfile } from 'keycloak-js';
 import { meQuery } from './api/users';
 import { Avatar } from './components/Avatar';
+import { ConsentOnboarding } from './components/ConsentOnboarding';
 import { ProfileCard } from './components/ProfileCard';
 import { SteamIdOnboarding } from './components/SteamIdOnboarding';
 import { UserServiceStatus } from './components/UserServiceStatus'
@@ -46,8 +47,12 @@ function App() {
     );
   }
 
-  // New users must link their Steam account before they can use the app.
-  if (me.data.needsSteam64Id) {
+  // New users must finish onboarding before they can use the app: first consent, then
+  // a Steam64 ID. The user-service decides the step (and enforces the order itself).
+  if (me.data.onboardingStep === 'consent') {
+    return <ConsentOnboarding />;
+  }
+  if (me.data.onboardingStep === 'steam64_id') {
     return <SteamIdOnboarding />;
   }
 

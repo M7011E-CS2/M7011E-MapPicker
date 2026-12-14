@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
-import { ApiError } from '../api/client'
-import { setSteam64Id, STEAM64_ID_PATTERN, userKeys } from '../api/users'
+import { setSteam64Id, STEAM64_ID_PATTERN, steamIdErrorMessage, userKeys } from '../api/users'
 
 /**
+ * Second onboarding step (after consent).
  * Shown instead of the app until the logged-in user has submitted a Steam64 ID.
  * On success the `me` query is updated, and App renders the dashboard.
  */
@@ -29,17 +29,13 @@ export function SteamIdOnboarding() {
     mutation.mutate(value)
   }
 
-  const serverError =
-    mutation.error instanceof ApiError && mutation.error.status === 400
-      ? 'The server did not accept that Steam64 ID.'
-      : mutation.error
-        ? 'Could not save your Steam64 ID. Try again in a moment.'
-        : null
+  const serverError = mutation.error ? steamIdErrorMessage(mutation.error) : null
   const error = inputError ?? serverError
 
   return (
     <main className="grid min-h-svh place-items-center px-4">
       <section className="w-full max-w-md rounded-xl border border-border bg-card px-6 py-6 shadow-lg shadow-black/35">
+        <p className="mb-1 text-xs font-semibold tracking-widest text-muted uppercase">Step 2 of 2</p>
         <h1 className="mb-2 text-2xl font-extrabold tracking-tight">Link your Steam account</h1>
         <p className="mb-5 text-muted">
           MapPick needs your Steam64 ID to import your CS2 stats. You can find it on{' '}
