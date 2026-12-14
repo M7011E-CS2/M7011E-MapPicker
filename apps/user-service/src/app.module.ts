@@ -16,11 +16,9 @@ import { UsersModule } from './users/users.module.js';
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         type: 'postgres',
-        host: config.getOrThrow<string>('DB_HOST'), 
-        port: Number(config.getOrThrow<string>('DB_PORT')),
-        username: config.getOrThrow<string>('DB_USER'),
-        password: config.getOrThrow<string>('DB_PASSWORD'),
-        database: config.getOrThrow<string>('DB_NAME'),
+        // One connection string, e.g. postgresql://user:password@host:5432/user_service.
+        // In Kubernetes it comes from the user-service-db Secret (same as stats-service).
+        url: config.getOrThrow<string>('DATABASE_URL'), // fail fast if missing
         entities: [User],
         migrations: [CreateUsers1765670400000, UniqueSteam64Id1765756800000],
         migrationsRun: true,
