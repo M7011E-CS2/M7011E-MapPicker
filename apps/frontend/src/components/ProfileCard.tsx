@@ -53,7 +53,7 @@ export function ProfileCard({ me, username, roles }: ProfileCardProps) {
   })
   const remove = useMutation({
     mutationFn: removeAvatar,
-    // Refetch: the service assigns a new cat on the next GET /me.
+    // DELETE returns no body (204), so refetch the profile: avatarUrl is now null.
     onSuccess: () => queryClient.invalidateQueries({ queryKey: userKeys.me() }),
   })
   const saveSteamId = useMutation({

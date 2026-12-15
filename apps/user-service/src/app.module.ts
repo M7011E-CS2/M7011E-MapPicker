@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { AuthModule, JwtAuthGuard } from 'auth';
+import { AuthModule, JwtAuthGuard, RolesGuard } from 'auth';
 import { HealthModule } from './health/health.module.js';
 import { CreateUsers1765670400000 } from './migrations/1765670400000-CreateUsers.js';
 import { UniqueSteam64Id1765756800000 } from './migrations/1765756800000-UniqueSteam64Id.js';
@@ -30,7 +30,11 @@ import { UsersModule } from './users/users.module.js';
     UsersModule,
   ],
   providers: [
+    // Global guards run in this order:
+    // 1. Every route needs a valid Keycloak token unless it is marked @Public() (401).
     { provide: APP_GUARD, useExisting: JwtAuthGuard },
+    // 2. Routes with @Roles(...) also need one of those Keycloak realm roles (403).
+    { provide: APP_GUARD, useExisting: RolesGuard },
   ],
 })
 export class AppModule {}

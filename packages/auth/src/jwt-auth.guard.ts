@@ -9,7 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { errors, type JWTVerifyGetKey, jwtVerify } from 'jose';
-import { IS_PUBLIC_KEY, JWT_KEY_SET } from './auth.constants.js';
+import { IS_PUBLIC_KEY, JWT_KEY_SET, RABBITMQ_CONTEXT } from './auth.constants.js';
 import type { AuthUser } from './auth-user.js';
 
 /**
@@ -86,9 +86,6 @@ export class JwtAuthGuard implements CanActivate {
     return true;
   }
 }
-
-/** ExecutionContext type that @golevelup/nestjs-rabbitmq gives message handlers. */
-const RABBITMQ_CONTEXT = 'rmq';
 
 /** "Bearer abc" → "abc". Anything else → null. */
 function bearerToken(header: unknown): string | null {

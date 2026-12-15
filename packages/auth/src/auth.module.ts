@@ -3,12 +3,16 @@ import { ConfigService } from '@nestjs/config';
 import { createRemoteJWKSet } from 'jose';
 import { JWT_KEY_SET } from './auth.constants.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
+import { RolesGuard } from './roles.guard.js';
 
 /**
- * Provides JwtAuthGuard and Keycloak's public keys. Use it in a service's AppModule:
+ * Provides JwtAuthGuard, RolesGuard and Keycloak's public keys. Use it in a service's AppModule:
  *
  *   imports: [AuthModule],
- *   providers: [{ provide: APP_GUARD, useExisting: JwtAuthGuard }],
+ *   providers: [
+ *     { provide: APP_GUARD, useExisting: JwtAuthGuard }, // first: verifies the token (401)
+ *     { provide: APP_GUARD, useExisting: RolesGuard },   // then: checks @Roles (403)
+ *   ],
  *
  * The keys come from Keycloak's JWKS endpoint (<issuer>/protocol/openid-connect/certs).
  * `jose` downloads them on first use, caches them, and fetches again when Keycloak
@@ -25,7 +29,8 @@ import { JwtAuthGuard } from './jwt-auth.guard.js';
       },
     },
     JwtAuthGuard,
+    RolesGuard,
   ],
-  exports: [JwtAuthGuard, JWT_KEY_SET],
+  exports: [JwtAuthGuard, RolesGuard, JWT_KEY_SET],
 })
 export class AuthModule {}

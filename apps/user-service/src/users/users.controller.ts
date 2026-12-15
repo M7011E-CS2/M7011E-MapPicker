@@ -1,15 +1,34 @@
-import { Body, Controller, Get, NotFoundException, Put } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  NotFoundException,
+  Put,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiBody,
   ApiConflictResponse,
+  ApiConsumes,
+  ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiPayloadTooLargeResponse,
   ApiTags,
   ApiUnauthorizedResponse,
+  ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
 import { type AuthUser, CurrentUser } from 'auth';
+import { AVATAR_MAX_BYTES } from './avatar-image.js';
 import { ProfileResponse } from './dto/profile.response.js';
 import { Steam64IdResponse } from './dto/steam64-id.response.js';
 import { UpdateConsentDto } from './dto/update-consent.dto.js';
@@ -44,8 +63,6 @@ export class UsersController {
     const profile = await this.usersService.findOrCreate(user.userId);
     return this.toProfileResponse(profile);
   }
-
-  //Create endpoints for images
 
   @Get('me/steam64-id')
   @ApiOperation({ summary: "Get the caller's Steam64 ID" })
@@ -118,13 +135,70 @@ export class UsersController {
     return this.toProfileResponse(profile);
   }
 
+  /**
+   * Uploads a new profile picture (multipart/form-data, field "avatar"). The service
+   * re-encodes it as a 512x512 WebP without metadata, stores it, deletes the old one and
+   * returns the updated profile with a fresh temporary avatarUrl.
+   *
+   * Limits are checked in this order: size by multer while receiving (413, the file is never
+   * fully buffered past the limit), then the real format from the bytes (415), then whether
+   * it decodes (400).
+   */
+  @Put('me/avatar')
+  @UseInterceptors(FileInterceptor('avatar', { limits: { fileSize: AVATAR_MAX_BYTES, files: 1 } }))
+  @ApiOperation({ summary: "Upload the caller's profile picture" })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { avatar: { type: 'string', format: 'binary', description: 'JPEG, PNG or WebP, max 5 MB' } },
+      required: ['avatar'],
+    },
+  })
+  @ApiOkResponse({ type: ProfileResponse })
+  @ApiBadRequestResponse({ description: 'No file in the "avatar" field, or the file is not a readable image' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid token' })
+  @ApiNotFoundResponse({ description: 'The caller has no user profile yet (call GET /users/me first)' })
+  @ApiConflictResponse({ description: 'Consent not given yet' })
+  @ApiPayloadTooLargeResponse({ description: 'The file is larger than 5 MB' })
+  @ApiUnsupportedMediaTypeResponse({ description: 'The file is not a JPEG, PNG or WebP image' })
+  async uploadMyAvatar(
+    @CurrentUser() user: AuthUser,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ): Promise<ProfileResponse> {
+    if (!file) {
+      throw new BadRequestException('Send the picture in a multipart field named "avatar"');
+    }
+    const profile = await this.usersService.setAvatar(user.userId, file.buffer);
+    if (!profile) {
+      throw new NotFoundException('User not found');
+    }
+    return this.toProfileResponse(profile);
+  }
+
+  /** Removes the caller's profile picture (and deletes the stored file). */
+  @Delete('me/avatar')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: "Remove the caller's profile picture" })
+  @ApiNoContentResponse({ description: 'The picture is removed (or there was none)' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid token' })
+  @ApiNotFoundResponse({ description: 'The caller has no user profile yet' })
+  async removeMyAvatar(@CurrentUser() user: AuthUser): Promise<void> {
+    if (!(await this.usersService.removeAvatar(user.userId))) {
+      throw new NotFoundException('User not found');
+    }
+  }
+
   //Helper methods
 
-  /** Maps a user row to the API response. Never return the entity itself. */
-  private toProfileResponse(profile: User): ProfileResponse {
+  /**
+   * Maps a user row to the API response. Never return the entity itself: the stored
+   * avatar key stays internal, the browser only gets a temporary signed link.
+   */
+  private async toProfileResponse(profile: User): Promise<ProfileResponse> {
     return {
       id: profile.id,
-      avatarUrl: profile.avatarKey, // TODO: presigned URL from StorageService, not the raw key
+      avatarUrl: await this.usersService.getAvatarUrl(profile),
       steam64Id: profile.steam64Id,
       consentGiven: profile.consentGiven,
       createdAt: profile.createdAt,

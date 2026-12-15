@@ -1,5 +1,5 @@
 interface AvatarProps {
-  /** From the user-service; null if the user has no picture (and the cat site was down). */
+  /** Temporary signed link from the user-service; null if the user has no picture. */
   url: string | null
   /** Used for the alt text and the fallback letter. */
   name: string
@@ -7,8 +7,9 @@ interface AvatarProps {
 }
 
 /**
- * A round profile picture. The URL only changes when the picture does, so the
- * browser keeps it in its cache (the service sends Cache-Control: immutable).
+ * A round profile picture. The URL is a short-lived signed link straight to the storage
+ * bucket (the bucket itself is private), so it changes on every GET /me and stops working
+ * after a few minutes. An image that has already loaded stays on screen.
  */
 export function Avatar({ url, name, className = 'size-10' }: AvatarProps) {
   if (url === null) {

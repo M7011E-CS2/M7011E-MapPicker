@@ -1,12 +1,20 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
+import { StorageService } from '../storage/storage.service.js';
+import { AVATAR_CONTENT_TYPE, processAvatarImage } from './avatar-image.js';
 import type { OnboardingStep } from './dto/profile.response.js';
 import { User } from './user.entity.js';
 
 @Injectable()
 export class UsersService {
-  constructor(@InjectRepository(User) private readonly users: Repository<User>) {}
+  private readonly logger = new Logger(UsersService.name);
+
+  constructor(
+    @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly storage: StorageService,
+  ) {}
 
   async findById(userId: string): Promise<User | null> {
     return this.users.findOneBy({ id: userId });
@@ -75,6 +83,85 @@ export class UsersService {
       throw error;
     }
     return this.users.findOneBy({ id: userId });
+  }
+
+  /**
+   * Replaces the user's profile picture. Returns the updated row, or null if the user has no row.
+   *
+   * Order matters, so a failure never leaves the user pointing at a missing file:
+   *   1. process the image (400/415 for bad files, nothing stored yet),
+   *   2. upload it under a NEW random key,
+   *   3. point the user's avatar_key at the new key (if this fails, delete the new file),
+   *   4. delete the old file. If that fails we only log it: an orphaned file is harmless,
+   *      the user already has their new picture.
+   * A new key per upload means an old signed link can never show the new picture by mistake.
+   *
+   * 409 if the user has not given consent yet (a photo is personal data, same rule as Steam64 ID).
+   */
+  async setAvatar(userId: string, upload: Buffer): Promise<User | null> {
+    const user = await this.users.findOneBy({ id: userId });
+    if (!user) {
+      return null;
+    }
+    if (!user.consentGiven) {
+      throw new ConflictException('Consent must be given before uploading a profile picture');
+    }
+
+    const image = await processAvatarImage(upload);
+    const newKey = `avatars/${userId}/${randomUUID()}.webp`;
+    await this.storage.upload(newKey, image, AVATAR_CONTENT_TYPE);
+
+    try {
+      const result = await this.users.update({ id: userId }, { avatarKey: newKey });
+      if (result.affected === 0) {
+        // The user was deleted while we were uploading.
+        await this.deleteFileQuietly(newKey);
+        return null;
+      }
+    } catch (error) {
+      await this.deleteFileQuietly(newKey);
+      throw error;
+    }
+
+    if (user.avatarKey) {
+      await this.deleteFileQuietly(user.avatarKey);
+    }
+    return this.users.findOneBy({ id: userId });
+  }
+
+  /**
+   * Removes the user's profile picture: clears avatar_key, then deletes the file.
+   * Returns false if the user has no row. Removing when there is no picture is fine (idempotent).
+   */
+  async removeAvatar(userId: string): Promise<boolean> {
+    const user = await this.users.findOneBy({ id: userId });
+    if (!user) {
+      return false;
+    }
+    if (user.avatarKey) {
+      await this.users.update({ id: userId }, { avatarKey: null });
+      await this.deleteFileQuietly(user.avatarKey);
+    }
+    return true;
+  }
+
+  /**
+   * A temporary link to the user's picture, or null if they have none. The bucket is private,
+   * so this link is the only way the browser can load the image, and it expires
+   * (see SIGNED_URL_TTL_SECONDS).
+   */
+  async getAvatarUrl(user: User): Promise<string | null> {
+    return user.avatarKey ? this.storage.getSignedReadUrl(user.avatarKey) : null;
+  }
+
+  /** Deletes a stored file; logs instead of failing, because a leftover file is harmless. */
+  private async deleteFileQuietly(key: string): Promise<void> {
+    try {
+      await this.storage.delete(key);
+    } catch (error) {
+      // Log the key only (no personal data): it is a random name under the user's ID.
+      this.logger.warn(`Could not delete stored file ${key}: ${(error as Error).message}`);
+    }
   }
 
   /** The next onboarding step for this user (see ProfileResponse). */
