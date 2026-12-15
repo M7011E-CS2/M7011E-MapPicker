@@ -6,3 +6,9 @@ export const JWT_KEY_SET = Symbol('JWT_KEY_SET');
 
 /** Metadata key set by @Public(). */
 export const IS_PUBLIC_KEY = 'auth:isPublic';
+
+/** Metadata key set by @Roles(). */
+export const ROLES_KEY = 'auth:roles';
+
+/** ExecutionContext type that @golevelup/nestjs-rabbitmq gives message handlers. */
+export const RABBITMQ_CONTEXT = 'rmq';

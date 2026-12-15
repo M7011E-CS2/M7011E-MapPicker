@@ -70,18 +70,21 @@ export function setSteam64Id(steam64Id: string): Promise<Me> {
   })
 }
 
-/** Same limits as the user-service (avatar.storage.ts), for quick feedback before uploading. */
+/** Same limits as the user-service (users/avatar-image.ts), for quick feedback before uploading. */
 export const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 export const AVATAR_MAX_BYTES = 5 * 1024 * 1024
 
-/** Uploads a new profile picture. The service re-encodes it and returns the updated user. */
+/**
+ * Uploads a new profile picture. The service re-encodes it (512x512 WebP, no metadata),
+ * deletes the old one and returns the updated user with a fresh temporary avatarUrl.
+ */
 export function uploadAvatar(file: File): Promise<Me> {
   const body = new FormData()
   body.append('avatar', file)
   return apiFetch<Me>('/users/me/avatar', { method: 'PUT', body })
 }
 
-/** Removes the profile picture (the service gives you a cat instead on the next request). */
+/** Removes the profile picture; avatarUrl is null afterwards (Avatar then shows the initial). */
 export function removeAvatar(): Promise<void> {
   return apiFetch<void>('/users/me/avatar', { method: 'DELETE' })
 }

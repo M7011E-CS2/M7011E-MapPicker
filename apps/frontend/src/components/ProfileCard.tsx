@@ -25,6 +25,7 @@ function avatarErrorMessage(error: unknown): string {
     if (error.status === 413) return 'That picture is too large (max 5 MB).'
     if (error.status === 415) return 'Use a JPEG, PNG or WebP picture.'
     if (error.status === 400) return 'That picture could not be read.'
+    if (error.status === 409) return 'Accept data processing before uploading a picture.'
   }
   return 'Could not update your picture. Try again in a moment.'
 }
@@ -53,7 +54,7 @@ export function ProfileCard({ me, username, roles }: ProfileCardProps) {
   })
   const remove = useMutation({
     mutationFn: removeAvatar,
-    // Refetch: the service assigns a new cat on the next GET /me.
+    // DELETE returns no body (204), so refetch the profile: avatarUrl is now null.
     onSuccess: () => queryClient.invalidateQueries({ queryKey: userKeys.me() }),
   })
   const saveSteamId = useMutation({
@@ -146,6 +147,14 @@ export function ProfileCard({ me, username, roles }: ProfileCardProps) {
         >
           {remove.isPending ? 'Removing…' : 'Remove picture'}
         </button>
+        {me.avatarUrl !== null && (
+          // The full 512x512 picture in a new tab. The link is a temporary signed URL,
+          // so it stops working after ~15 minutes (reloading the page gives a fresh one).
+          // noreferrer: the storage server does not learn which page the user came from.
+          <a href={me.avatarUrl} target="_blank" rel="noreferrer" className={buttonSecondary}>
+            View picture
+          </a>
+        )}
       </div>
       {pictureError && (
         <p className="-mt-3 mb-5 text-sm text-danger" role="alert">
