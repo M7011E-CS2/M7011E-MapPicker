@@ -88,7 +88,7 @@ Before saying a task is done: run lint, build and tests for every package you ch
 
 - One folder per feature: `controller`, `service`, `entity`, `dto/`.
 - Validate all input with DTOs + `class-validator`; enable the global `ValidationPipe`
-  with `whitelist: true, forbidNonUnknownValues: true`.
+  with `whitelist: true, forbidNonWhitelisted: true` (unknown fields → 400).
 - Document every endpoint with `@nestjs/swagger` decorators (OpenAPI is a requirement).
 - Use correct HTTP status codes: 201 on create, 204 on delete, 400 validation,
   401 no/invalid token, 403 wrong role, 404 not found, 409 conflict.

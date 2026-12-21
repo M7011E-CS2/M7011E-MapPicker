@@ -11,13 +11,13 @@ export function configureApp(app: INestApplication): void {
   // transform turns query strings into the DTO's types (?limit=20 → 20, ?from=… → Date).
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
 
-  // OpenAPI docs at /docs (public: /api/stats/docs through the ingress). The spec only
+  // OpenAPI docs at /docs (public: /api/demos/docs through the ingress). The spec only
   // describes the API; every data route still needs a token.
   const document = SwaggerModule.createDocument(
     app,
     new DocumentBuilder()
-      .setTitle('MapPick stats-service')
-      .setDescription('Leetify profile and per-map stats for any player, by Steam64 ID. Data Provided by Leetify.')
+      .setTitle('MapPick demo-service')
+      .setDescription('Upload CS2 demo files for parsing and follow their status. Files go straight to object storage with a signed link.')
       .setVersion('1.0')
       .addBearerAuth()
       .build(),
