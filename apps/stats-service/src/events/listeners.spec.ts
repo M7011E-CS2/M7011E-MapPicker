@@ -1,9 +1,13 @@
 import { type AmqpConnection, Nack } from '@golevelup/nestjs-rabbitmq';
+import { Logger } from '@nestjs/common';
 import { EXCHANGE, Events } from 'contracts';
 import type { ImportedMatch, MatchesImportedEvent, PlayerUnlinkedEvent, ProfileImportedEvent } from 'contracts';
+import { demoParsed } from '../../test/demo-parsed.fixture.js';
 import type { StatsService } from '../stats/stats.service.js';
+import { DemoParsedListener } from './demo-parsed.listener.js';
 import { MatchesImportedListener } from './matches-imported.listener.js';
 import { ProfileImportedListener } from './profile-imported.listener.js';
+import { PlayerLinkedListener } from './player-linked.listener.js';
 import { PlayerUnlinkedListener } from './player-unlinked.listener.js';
 
 const USER_ID = 'b6f1c7e2-0000-4000-8000-000000000001';
@@ -53,6 +57,8 @@ describe('event listeners', () => {
     addMatches: ReturnType<typeof vi.fn>;
     deletePlayer: ReturnType<typeof vi.fn>;
     mapSnapshots: ReturnType<typeof vi.fn>;
+    addDemoMatch: ReturnType<typeof vi.fn>;
+    registerPlayer: ReturnType<typeof vi.fn>;
   };
   let amqp: { publish: ReturnType<typeof vi.fn> };
 
@@ -61,6 +67,8 @@ describe('event listeners', () => {
       upsertProfile: vi.fn().mockResolvedValue(true),
       addMatches: vi.fn().mockResolvedValue(undefined),
       deletePlayer: vi.fn().mockResolvedValue(undefined),
+      addDemoMatch: vi.fn().mockResolvedValue(2),
+      registerPlayer: vi.fn().mockResolvedValue(undefined),
       mapSnapshots: vi.fn().mockResolvedValue([{ mapName: 'de_inferno', matches: 1, wins: 1, losses: 0, ties: 0 }]),
     };
     amqp = { publish: vi.fn().mockResolvedValue(true) };
@@ -219,16 +227,82 @@ describe('event listeners', () => {
     });
   });
 
+  describe('DemoParsedListener', () => {
+    const listener = () => new DemoParsedListener(stats as unknown as StatsService);
+    const OTHER = '76561198000000009';
+    const event = demoParsed(STEAM64_ID, [OTHER]);
+
+    it('hands the event to StatsService and acks; no map_winrate.updated', async () => {
+      await expect(listener().handle(event)).resolves.toBeUndefined();
+      expect(stats.addDemoMatch).toHaveBeenCalledWith(event);
+      expect(amqp.publish).not.toHaveBeenCalled();
+    });
+
+    it('acks a duplicate that added nothing', async () => {
+      stats.addDemoMatch.mockResolvedValue(0);
+      await expect(listener().handle(event)).resolves.toBeUndefined();
+    });
+
+    it("never logs a player's Steam64 ID, valid message or not", async () => {
+      const lines: string[] = [];
+      for (const level of ['log', 'warn'] as const) {
+        vi.spyOn(Logger.prototype, level).mockImplementation((m: unknown) => void lines.push(String(m)));
+      }
+      await listener().handle(event);
+      await listener().handle({ ...event, matchKey: 'bad' });
+      vi.restoreAllMocks();
+      expect(lines).toHaveLength(2);
+      expect(lines.join()).not.toMatch(/7656119/);
+    });
+
+    it.each([
+      ['null', null],
+      ['matchKey invalid', { ...event, matchKey: 'abc' }],
+      ['no players', { ...event, players: [] }],
+    ])('invalid message (%s) → dead-letter', async (_, bad) => {
+      expectDeadLettered(await listener().handle(bad), stats.addDemoMatch);
+    });
+
+    it('database error → throws', async () => {
+      stats.addDemoMatch.mockRejectedValue(new Error('connection refused'));
+      await expect(listener().handle(event)).rejects.toThrow('connection refused');
+    });
+  });
+
+  describe('PlayerLinkedListener', () => {
+    const listener = () => new PlayerLinkedListener(stats as unknown as StatsService);
+    const event = { eventId: 'evt-4', occurredAt: '2026-12-08T12:00:00.000Z', steam64Id: STEAM64_ID };
+
+    it('registers the player with the time of the event, then acks', async () => {
+      await expect(listener().handle(event)).resolves.toBeUndefined();
+      expect(stats.registerPlayer).toHaveBeenCalledWith(STEAM64_ID, event.occurredAt);
+    });
+
+    it.each([
+      ['null', null],
+      ['steam64Id invalid', { ...event, steam64Id: '123' }],
+      ['occurredAt missing', { ...event, occurredAt: undefined }],
+    ])('invalid message (%s) → dead-letter', async (_, bad) => {
+      expectDeadLettered(await listener().handle(bad), stats.registerPlayer);
+    });
+
+    it('database error → throws', async () => {
+      stats.registerPlayer.mockRejectedValue(new Error('connection refused'));
+      await expect(listener().handle(event)).rejects.toThrow('connection refused');
+    });
+  });
+
   describe('PlayerUnlinkedListener', () => {
     const listener = () => new PlayerUnlinkedListener(stats as unknown as StatsService);
     const event: PlayerUnlinkedEvent = { eventId: 'evt-3', occurredAt: '2026-12-08T12:00:00.000Z', steam64Id: STEAM64_ID };
 
     it("deletes that player's stats and acks", async () => {
       await expect(listener().handle(event)).resolves.toBeUndefined();
-      expect(stats.deletePlayer).toHaveBeenCalledWith(STEAM64_ID);
+      expect(stats.deletePlayer).toHaveBeenCalledWith(STEAM64_ID, event.occurredAt);
     });
 
     it.each([
+      ['occurredAt missing', { ...event, occurredAt: undefined }],
       ['not an object', 'hello'],
       ['null', null],
       ['steam64Id missing', { ...event, steam64Id: undefined }],

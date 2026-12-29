@@ -4,6 +4,9 @@
  */
 export const JWT_KEY_SET = Symbol('JWT_KEY_SET');
 
+/** Injection token for AuthOptions. Only provided by AuthModule.forRoot(); missing means all off. */
+export const AUTH_OPTIONS = Symbol('AUTH_OPTIONS');
+
 /** Metadata key set by @Public(). */
 export const IS_PUBLIC_KEY = 'auth:isPublic';
 

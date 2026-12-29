@@ -6,7 +6,8 @@ import { isPlayerUnlinked } from './event-validation.js';
 
 /**
  * Handles `player.unlinked` (from user-service; GDPR, AGENTS.md rule 10): no account is linked
- * to this Steam64 ID any more, so delete the player's profile, history, ranks and matches.
+ * to this Steam64 ID any more, so delete the player's profile, history, ranks, matches and demo matches,
+ * and remember that they are not registered (demos uploaded by others no longer store them).
  *
  * stats-service stores no user ids, so it does not listen to `user.deleted`: user-service knows
  * whether other accounts still use the Steam64 ID and sends this event only for the last one.
@@ -35,7 +36,7 @@ export class PlayerUnlinkedListener {
       this.logger.warn(`Invalid player.unlinked message (event ${(event as { eventId?: string } | null)?.eventId}), dead-lettering`);
       return new Nack(false);
     }
-    await this.stats.deletePlayer(event.steam64Id);
+    await this.stats.deletePlayer(event.steam64Id, event.occurredAt);
     this.logger.log(`player.unlinked ${event.eventId}: stats deleted`); // no Steam64 ID in logs
   }
 }

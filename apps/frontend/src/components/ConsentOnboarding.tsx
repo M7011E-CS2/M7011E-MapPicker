@@ -31,7 +31,8 @@ export function ConsentOnboarding() {
         <p className="mb-3 text-muted">To recommend maps, MapPick stores:</p>
         <ul className="mb-5 list-disc pl-5 text-muted">
           <li>your Steam64 ID,</li>
-          <li>your CS2 match history and stats, imported from Leetify.</li>
+          <li>your CS2 match history and stats, imported from Leetify,</li>
+          <li>your stats from CS2 demos that you or other players in the match upload.</li>
         </ul>
         <p className="mb-5 text-sm text-muted">
           Your name and email stay with the login provider and are never stored by MapPick. You can

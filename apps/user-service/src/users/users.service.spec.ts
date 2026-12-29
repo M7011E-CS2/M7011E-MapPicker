@@ -21,6 +21,7 @@ describe('UsersService', () => {
     execute: vi.fn(),
   };
   const repository = {
+    findOne: vi.fn(),
     findOneBy: vi.fn(),
     findOneByOrFail: vi.fn(),
     update: vi.fn(),
@@ -54,6 +55,27 @@ describe('UsersService', () => {
       repository.findOneBy.mockResolvedValue(null);
 
       await expect(service.findById('missing')).resolves.toBeNull();
+    });
+  });
+
+  describe('findSteam64Id', () => {
+    it('consent given and linked → the ID, reading only the needed columns', async () => {
+      repository.findOne.mockResolvedValue({ steam64Id: '76561198034202275', consentGiven: true });
+
+      await expect(service.findSteam64Id('user-1')).resolves.toBe('76561198034202275');
+      expect(repository.findOne).toHaveBeenCalledWith({
+        select: { steam64Id: true, consentGiven: true },
+        where: { id: 'user-1' },
+      });
+    });
+
+    it.each([
+      ['no user row', null],
+      ['no linked Steam64 ID', { steam64Id: null, consentGiven: true }],
+      ['consent not given', { steam64Id: '76561198034202275', consentGiven: false }],
+    ])('%s → null', async (_, row) => {
+      repository.findOne.mockResolvedValue(row);
+      await expect(service.findSteam64Id('user-1')).resolves.toBeNull();
     });
   });
 

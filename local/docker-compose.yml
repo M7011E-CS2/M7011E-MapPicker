@@ -55,7 +55,7 @@ services:
     volumes:
       - ./keycloak:/opt/keycloak/data/import:ro
 
-  # S3-compatible object storage for profile pictures (user-service).
+  # S3-compatible object storage: profile pictures (user-service) and CS2 demos (demo-service).
   rustfs:
     image: rustfs/rustfs:latest
     environment:
@@ -67,7 +67,7 @@ services:
       RUSTFS_CONSOLE_ENABLE: 'true'
       RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
     ports:
-      - '9000:9000' # S3 API, what user-service uses
+      - '9000:9000' # S3 API, what user-service and demo-service use
       - '9001:9001' # dashboard: http://localhost:9001
     volumes:
       - rustfs-data:/data
@@ -87,8 +87,11 @@ services:
     volumes:
       - rustfs-data:/data
 
-  # One-shot: creates the private avatar bucket if it is missing, then exits.
-  # Private = no public read access: the browser only gets short-lived signed links.
+  # One-shot: creates the private buckets if they are missing, then exits.
+  # Private = no public access: the browser only gets short-lived signed links.
+  # - profile-pictures (user-service)
+  # - cs2-demos (demo-service). Its CORS rule lets the frontend (Vite, port 5173) PUT a demo
+  #   with a signed link; If-None-Match must be allowed because the link signs it.
   rustfs-init:
     image: amazon/aws-cli
     depends_on:
@@ -98,10 +101,14 @@ services:
       AWS_ACCESS_KEY_ID: mappick
       AWS_SECRET_ACCESS_KEY: mappick-local-secret
       AWS_DEFAULT_REGION: eu-north-1
+    # Each shell command stays on ONE line: in a YAML `>` block, a more-indented line keeps its line break.
     entrypoint: >
-      sh -c "aws --endpoint-url http://rustfs:9000 s3api head-bucket --bucket profile-pictures ||
-             aws --endpoint-url http://rustfs:9000 s3api create-bucket --bucket profile-pictures
-               --create-bucket-configuration LocationConstraint=eu-north-1"
+      sh -ec "
+      for bucket in profile-pictures cs2-demos; do
+      aws --endpoint-url http://rustfs:9000 s3api head-bucket --bucket $$bucket || aws --endpoint-url http://rustfs:9000 s3api create-bucket --bucket $$bucket --create-bucket-configuration LocationConstraint=eu-north-1;
+      done;
+      aws --endpoint-url http://rustfs:9000 s3api put-bucket-cors --bucket cs2-demos --cors-configuration '{\"CORSRules\":[{\"AllowedOrigins\":[\"http://localhost:5173\"],\"AllowedMethods\":[\"PUT\"],\"AllowedHeaders\":[\"content-type\",\"if-none-match\"],\"ExposeHeaders\":[\"ETag\"],\"MaxAgeSeconds\":3000}]}'
+      "
 
 volumes:
   postgres-data:

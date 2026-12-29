@@ -1,4 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
+import { demoPlayer } from '../../test/demo-parsed.fixture.js';
+import type { DemoMatch } from './demo-match.entity.js';
 import type { PlayerMatch } from './player-match.entity.js';
 import type { PlayerProfile } from './player-profile.entity.js';
 import type { ProfileSnapshot } from './profile-snapshot.entity.js';
@@ -23,7 +25,7 @@ const ratingsResponse = { aim: 92.1, positioning: 61.4, utility: 55.2, clutch: 0
 type Mock = ReturnType<typeof vi.fn>;
 
 describe('StatsController', () => {
-  let stats: { findProfile: Mock; mapStats: Mock; history: Mock; listMatches: Mock };
+  let stats: { findProfile: Mock; mapStats: Mock; history: Mock; listMatches: Mock; listDemoMatches: Mock };
   let controller: StatsController;
 
   beforeEach(() => {
@@ -32,6 +34,7 @@ describe('StatsController', () => {
       mapStats: vi.fn(),
       history: vi.fn().mockResolvedValue([]),
       listMatches: vi.fn().mockResolvedValue([]),
+      listDemoMatches: vi.fn().mockResolvedValue([]),
     };
     controller = new StatsController(stats as unknown as StatsService);
   });
@@ -161,11 +164,35 @@ describe('StatsController', () => {
     });
   });
 
+  describe('GET /players/:steam64Id/demos', () => {
+    it('returns every stat, without the Steam64 ID, the match key and created_at', async () => {
+      const { steam64Id, ...playerStats } = demoPlayer(STEAM64_ID);
+      const visible = {
+        ...playerStats,
+        demoId: '0b5e3c1a-7d2f-4c8e-9a61-3f4d2b1c0e9a',
+        uploadedByPlayer: false,
+        playedAt: new Date('2026-12-20T19:30:00.000Z'),
+        mapName: 'de_nuke',
+        dataSource: 'faceit' as const,
+      };
+      const row: DemoMatch = { ...visible, steam64Id, matchKey: 'a'.repeat(64), createdAt: new Date() };
+      stats.listDemoMatches.mockResolvedValue([row]);
+      await expect(controller.getDemos(params, { limit: 5 })).resolves.toEqual([visible]);
+      expect(stats.listDemoMatches).toHaveBeenCalledWith(STEAM64_ID, 5);
+    });
+
+    it('defaults to 20', async () => {
+      await controller.getDemos(params, {} as never);
+      expect(stats.listDemoMatches).toHaveBeenCalledWith(STEAM64_ID, 20);
+    });
+  });
+
   describe('unknown player: empty arrays, not 404', () => {
     it.each([
       ['history', () => controller.getHistory(params, {})],
       ['maps', () => controller.getMaps(params)],
       ['matches', () => controller.getMatches(params, { limit: 10 })],
+      ['demos', () => controller.getDemos(params, { limit: 10 })],
     ])('GET /players/:steam64Id/%s', async (_, call) => {
       stats.mapStats.mockResolvedValue([]);
       await expect(call()).resolves.toEqual([]);

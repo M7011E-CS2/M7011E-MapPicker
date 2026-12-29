@@ -25,6 +25,25 @@
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
 
+## Internal route: `GET /internal/identity`
+
+Tells the gateway which Steam64 ID belongs to a token. Called by Traefik (forwardAuth middleware
+`identity`), never by the frontend, for every request to a service with `identity.enrich: true` in
+the GitOps repo. Traefik sends only the `Authorization` header and copies `X-Steam64-Id` from the
+answer onto the request. Locally the Vite dev server does the same (`apps/frontend/vite.config.ts`).
+
+It answers 200 even without a valid token: Traefik treats anything else as "deny", and each
+service's own guard decides whether a login is required.
+
+| Request | Answer |
+|---|---|
+| No `Authorization`, or an invalid/expired token | 200, no `X-Steam64-Id` |
+| Valid token, but no user row, no Steam ID, or `consent_given = false` | 200, no `X-Steam64-Id` |
+| Valid token, consent given, Steam ID linked | 200 + `X-Steam64-Id: <id>` |
+| Database error | 500, so Traefik denies the request |
+
+The answer has no body and is never cached (`Cache-Control: no-store`).
+
 ## Project setup
 
 ```bash

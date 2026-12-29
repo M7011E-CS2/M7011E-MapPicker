@@ -8,8 +8,10 @@ export interface AuthUser {
   /** Keycloak realm roles (`realm_access.roles`). */
   roles: string[];
   /**
-   * The player's Steam64 ID, from the custom `steam64_id` claim (user-service puts it in the
-   * token). null until the user has linked a Steam ID, or if the claim is not a valid Steam64 ID.
+   * The player's Steam64 ID. It is not in the token: the gateway asks user-service for it and
+   * passes it on in the `X-Steam64-Id` header (Traefik → user-service). Only set in services
+   * using AuthModule.forRoot({ gatewayIdentity: true }); always null in the others.
+   * Also null when the user has not linked a Steam ID or has not given consent.
    */
   steam64Id: string | null;
 }
