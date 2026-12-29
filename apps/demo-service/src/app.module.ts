@@ -30,7 +30,8 @@ import { StorageModule } from './storage/storage.module.js';
         synchronize: false,
       }),
     }),
-    AuthModule,
+    // Opt in to the caller's Steam64 ID from the gateway: it owns the demos.
+    AuthModule.forRoot({ gatewayIdentity: true }),
     MessagingModule,
     StorageModule,
     DemosModule,

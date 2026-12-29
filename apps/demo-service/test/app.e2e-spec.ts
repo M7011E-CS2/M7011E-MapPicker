@@ -75,9 +75,8 @@ describe('demo-service (e2e, real Postgres)', () => {
   let privateKey: CryptoKey;
   const storage = new FakeStorage();
 
-  /** A token for this player (steam64_id claim). null = a user who has not linked Steam. */
-  const token = (steam64Id: string | null = ALICE) =>
-    new SignJWT({ sub: `user-${steam64Id ?? 'none'}`, ...(steam64Id ? { steam64_id: steam64Id } : {}) })
+  const token = (sub: string, claims: Record<string, unknown> = {}) =>
+    new SignJWT({ sub, ...claims })
       .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
       .setIssuer(ISSUER)
       .setIssuedAt()
@@ -85,11 +84,18 @@ describe('demo-service (e2e, real Postgres)', () => {
       .sign(privateKey);
 
   const server = () => request(app.getHttpServer());
-  const as = async (steam64Id: string | null = ALICE) => `Bearer ${await token(steam64Id)}`;
+  /**
+   * The headers of a request from this player as the gateway forwards it: their token, plus
+   * X-Steam64-Id from user-service. null = a user who has not linked Steam (no header).
+   */
+  const as = async (steam64Id: string | null = ALICE): Promise<Record<string, string>> => ({
+    Authorization: `Bearer ${await token(`user-${steam64Id ?? 'none'}`)}`,
+    ...(steam64Id ? { 'X-Steam64-Id': steam64Id } : {}),
+  });
 
   /** POST /api/demos → the new demo id. */
   async function createDemo(steam64Id = ALICE, size = 2 * MB): Promise<string> {
-    const res = await server().post('/').set('Authorization', await as(steam64Id)).send({ size }).expect(201);
+    const res = await server().post('/').set(await as(steam64Id)).send({ size }).expect(201);
     return res.body.demoId as string;
   }
 
@@ -157,8 +163,18 @@ describe('demo-service (e2e, real Postgres)', () => {
     ])('%s → 401 without a token', (_, call) => call().expect(401));
 
     it('409 for a user without a linked Steam account', async () => {
-      await server().post('/').set('Authorization', await as(null)).send({ size: 2 * MB }).expect(409);
-      await server().get('/').set('Authorization', await as(null)).expect(409);
+      await server().post('/').set(await as(null)).send({ size: 2 * MB }).expect(409);
+      await server().get('/').set(await as(null)).expect(409);
+    });
+
+    it('409 for a token with a steam64_id claim but no X-Steam64-Id header: the claim is ignored', async () => {
+      const authorization = `Bearer ${await token('user-claim', { steam64_id: ALICE })}`;
+      await server().post('/').set({ Authorization: authorization }).send({ size: 2 * MB }).expect(409);
+      await server().get('/').set({ Authorization: authorization }).expect(409);
+    });
+
+    it('401 for X-Steam64-Id without a token: the header is not a login', async () => {
+      await server().get('/').set({ 'X-Steam64-Id': ALICE }).expect(401);
     });
 
     it.each([
@@ -168,32 +184,32 @@ describe('demo-service (e2e, real Postgres)', () => {
       ['no size', {}],
       ['an unknown field (e.g. trying to pick the owner)', { size: 2 * MB, steam64Id: BOB }],
     ])('POST / → 400 for %s, nothing stored', async (_, body) => {
-      await server().post('/').set('Authorization', await as()).send(body).expect(400);
+      await server().post('/').set(await as()).send(body).expect(400);
       expect(await app.get(DataSource).query('SELECT 1 FROM demo_uploads')).toEqual([]);
     });
 
     it('400 when :id is not a UUID', async () => {
       const auth = await as();
-      await server().get('/not-a-uuid').set('Authorization', auth).expect(400);
-      await server().post('/not-a-uuid/complete').set('Authorization', auth).expect(400);
+      await server().get('/not-a-uuid').set(auth).expect(400);
+      await server().post('/not-a-uuid/complete').set(auth).expect(400);
     });
 
     it('GET /?limit=0 → 400', async () => {
-      await server().get('/?limit=0').set('Authorization', await as()).expect(400);
+      await server().get('/?limit=0').set(await as()).expect(400);
     });
   });
 
   describe('upload flow', () => {
     it('create → upload → complete → QUEUED with estimate → PROCESSING → PARSED, file deleted', async () => {
       const auth = await as();
-      const created = await server().post('/').set('Authorization', auth).send({ size: 2 * MB }).expect(201);
+      const created = await server().post('/').set(auth).send({ size: 2 * MB }).expect(201);
       const demoId = created.body.demoId as string;
       expect(created.body.uploadUrl).toContain(`${ALICE}/${demoId}.dem`);
       expect(Number.isNaN(Date.parse(created.body.expiresAt))).toBe(false);
-      expect((await server().get(`/${demoId}`).set('Authorization', auth).expect(200)).body.status).toBe('PENDING');
+      expect((await server().get(`/${demoId}`).set(auth).expect(200)).body.status).toBe('PENDING');
 
       upload(ALICE, demoId, demoFile(2 * MB));
-      const completed = await server().post(`/${demoId}/complete`).set('Authorization', auth).expect(200);
+      const completed = await server().post(`/${demoId}/complete`).set(auth).expect(200);
       expect(completed.body.status).toBe('QUEUED');
       expect(publishedKeys()).toEqual([Events.DemoUploaded, Events.DemoStatusChanged]);
       expect(amqp.publish.mock.calls[0][2]).toEqual(
@@ -203,16 +219,16 @@ describe('demo-service (e2e, real Postgres)', () => {
       expect(row.published_at).not.toBeNull();
 
       // Nothing ahead, defaults (no parsed history), no RabbitMQ connection → 1 worker: 2 s + 2 MiB × 20 ms ≈ 2 s.
-      const queued = await server().get(`/${demoId}`).set('Authorization', auth).expect(200);
+      const queued = await server().get(`/${demoId}`).set(auth).expect(200);
       expect(queued.body).toEqual(expect.objectContaining({ status: 'QUEUED', queuePosition: 0, estimatedSecondsLeft: 2 }));
       expect(queued.body).not.toHaveProperty('publishedAt');
       expect(queued.body).not.toHaveProperty('jobMs');
 
       await app.get(DemoProcessingListener).handle({ eventId: 'e1', occurredAt: new Date().toISOString(), demoId });
-      expect((await server().get(`/${demoId}`).set('Authorization', auth).expect(200)).body.status).toBe('PROCESSING');
+      expect((await server().get(`/${demoId}`).set(auth).expect(200)).body.status).toBe('PROCESSING');
 
       await app.get(DemoParsedListener).handle({ eventId: 'e2', occurredAt: new Date().toISOString(), demoId, steam64Id: ALICE, jobMs: 3100 });
-      const parsed = await server().get(`/${demoId}`).set('Authorization', auth).expect(200);
+      const parsed = await server().get(`/${demoId}`).set(auth).expect(200);
       expect(parsed.body).toEqual(expect.objectContaining({ status: 'PARSED', failReason: null }));
       expect(parsed.body.finishedAt).not.toBeNull();
       expect(parsed.body).not.toHaveProperty('estimatedSecondsLeft');
@@ -225,10 +241,10 @@ describe('demo-service (e2e, real Postgres)', () => {
       const second = await createDemo(ALICE, 100 * MB);
       upload(ALICE, first, demoFile(100 * MB));
       upload(ALICE, second, demoFile(100 * MB));
-      await server().post(`/${first}/complete`).set('Authorization', auth).expect(200);
-      await server().post(`/${second}/complete`).set('Authorization', auth).expect(200);
+      await server().post(`/${first}/complete`).set(auth).expect(200);
+      await server().post(`/${second}/complete`).set(auth).expect(200);
 
-      const res = await server().get(`/${second}`).set('Authorization', auth).expect(200);
+      const res = await server().get(`/${second}`).set(auth).expect(200);
       // ahead: 2 s + 100 MiB × 20 ms = 4 s; own: 4 s
       expect(res.body).toEqual(expect.objectContaining({ queuePosition: 1, estimatedSecondsLeft: 8 }));
     });
@@ -236,8 +252,8 @@ describe('demo-service (e2e, real Postgres)', () => {
     it('complete before the file is uploaded → 409, still PENDING', async () => {
       const auth = await as();
       const demoId = await createDemo();
-      await server().post(`/${demoId}/complete`).set('Authorization', auth).expect(409);
-      expect((await server().get(`/${demoId}`).set('Authorization', auth)).body.status).toBe('PENDING');
+      await server().post(`/${demoId}/complete`).set(auth).expect(409);
+      expect((await server().get(`/${demoId}`).set(auth)).body.status).toBe('PENDING');
       expect(amqp.publish).not.toHaveBeenCalled();
     });
 
@@ -246,7 +262,7 @@ describe('demo-service (e2e, real Postgres)', () => {
       const demoId = await createDemo();
       upload(ALICE, demoId, demoFile(2 * MB, Buffer.from('HL2DEMO\0', 'latin1')));
 
-      const res = await server().post(`/${demoId}/complete`).set('Authorization', auth).expect(200);
+      const res = await server().post(`/${demoId}/complete`).set(auth).expect(200);
       expect(res.body).toEqual(expect.objectContaining({ status: 'FAILED', failReason: 'INVALID_FILE' }));
       expect(storage.files.size).toBe(0);
       expect(publishedKeys()).toEqual([Events.DemoStatusChanged]);
@@ -256,7 +272,7 @@ describe('demo-service (e2e, real Postgres)', () => {
       const auth = await as();
       const demoId = await createDemo(ALICE, 2 * MB);
       upload(ALICE, demoId, demoFile(2 * MB - 1));
-      const res = await server().post(`/${demoId}/complete`).set('Authorization', auth).expect(200);
+      const res = await server().post(`/${demoId}/complete`).set(auth).expect(200);
       expect(res.body.failReason).toBe('INVALID_FILE');
     });
 
@@ -266,8 +282,8 @@ describe('demo-service (e2e, real Postgres)', () => {
       upload(ALICE, demoId, demoFile(2 * MB));
 
       const responses = await Promise.all([
-        server().post(`/${demoId}/complete`).set('Authorization', auth),
-        server().post(`/${demoId}/complete`).set('Authorization', auth),
+        server().post(`/${demoId}/complete`).set(auth),
+        server().post(`/${demoId}/complete`).set(auth),
       ]);
 
       expect(responses.map((r) => r.status)).toEqual([200, 200]);
@@ -280,11 +296,11 @@ describe('demo-service (e2e, real Postgres)', () => {
       const auth = await as();
       const demoId = await createDemo();
       upload(ALICE, demoId, demoFile(2 * MB));
-      await server().post(`/${demoId}/complete`).set('Authorization', auth).expect(200);
+      await server().post(`/${demoId}/complete`).set(auth).expect(200);
       await app.get(DemoParsedListener).handle({ eventId: 'e1', occurredAt: new Date().toISOString(), demoId, steam64Id: ALICE, jobMs: 100 });
       await app.get(DemoProcessingListener).handle({ eventId: 'e2', occurredAt: new Date().toISOString(), demoId });
 
-      expect((await server().get(`/${demoId}`).set('Authorization', auth)).body.status).toBe('PARSED');
+      expect((await server().get(`/${demoId}`).set(auth)).body.status).toBe('PARSED');
     });
 
     it('invalid parser event → Nack(false), nothing changes', async () => {
@@ -299,11 +315,11 @@ describe('demo-service (e2e, real Postgres)', () => {
       const second = await createDemo(ALICE);
       await createDemo(BOB);
 
-      const all = await server().get('/').set('Authorization', await as()).expect(200);
+      const all = await server().get('/').set(await as()).expect(200);
       expect(all.body.map((d: { id: string }) => d.id)).toEqual([second, first]);
       expect(all.body[0]).not.toHaveProperty('queuePosition');
 
-      const limited = await server().get('/?limit=1').set('Authorization', await as()).expect(200);
+      const limited = await server().get('/?limit=1').set(await as()).expect(200);
       expect(limited.body.map((d: { id: string }) => d.id)).toEqual([second]);
     });
   });
@@ -311,14 +327,14 @@ describe('demo-service (e2e, real Postgres)', () => {
   describe('quota', () => {
     it('a 4th active demo for the same player → 429; other players are not affected', async () => {
       for (let i = 0; i < 3; i++) await createDemo(ALICE);
-      await server().post('/').set('Authorization', await as()).send({ size: 2 * MB }).expect(429);
+      await server().post('/').set(await as()).send({ size: 2 * MB }).expect(429);
       await createDemo(BOB);
     });
 
     it('5 creates at the same moment → exactly 3 succeed (the lock makes the check safe)', async () => {
       const auth = await as();
       const responses = await Promise.all(
-        Array.from({ length: 5 }, () => server().post('/').set('Authorization', auth).send({ size: 2 * MB })),
+        Array.from({ length: 5 }, () => server().post('/').set(auth).send({ size: 2 * MB })),
       );
       expect(responses.map((r) => r.status).sort((a, b) => a - b)).toEqual([201, 201, 201, 429, 429]);
       const [{ count }] = await app.get(DataSource).query('SELECT count(*)::int AS count FROM demo_uploads');
@@ -327,14 +343,14 @@ describe('demo-service (e2e, real Postgres)', () => {
 
     it('the total size across all players is capped (300 MiB in this test) → 429', async () => {
       await createDemo(ALICE, 200 * MB);
-      await server().post('/').set('Authorization', await as(BOB)).send({ size: 200 * MB }).expect(429);
+      await server().post('/').set(await as(BOB)).send({ size: 200 * MB }).expect(429);
     });
 
     it('finished demos no longer count', async () => {
       const auth = await as();
       const ids = [await createDemo(), await createDemo(), await createDemo()];
       upload(ALICE, ids[0], demoFile(2 * MB));
-      await server().post(`/${ids[0]}/complete`).set('Authorization', auth).expect(200);
+      await server().post(`/${ids[0]}/complete`).set(auth).expect(200);
       await app.get(DemoParsedListener).handle({ eventId: 'e', occurredAt: new Date().toISOString(), demoId: ids[0], steam64Id: ALICE, jobMs: 1 });
       await createDemo();
     });
@@ -346,11 +362,11 @@ describe('demo-service (e2e, real Postgres)', () => {
       upload(ALICE, demoId, demoFile(2 * MB));
       const bob = await as(BOB);
 
-      await server().get(`/${demoId}`).set('Authorization', bob).expect(404);
-      await server().post(`/${demoId}/complete`).set('Authorization', bob).expect(404);
-      await server().get('/0b5e3c1a-7d2f-4c8e-9a61-3f4d2b1c0e9a').set('Authorization', bob).expect(404);
+      await server().get(`/${demoId}`).set(bob).expect(404);
+      await server().post(`/${demoId}/complete`).set(bob).expect(404);
+      await server().get('/0b5e3c1a-7d2f-4c8e-9a61-3f4d2b1c0e9a').set(bob).expect(404);
       // Bob's attempt changed nothing.
-      expect((await server().get(`/${demoId}`).set('Authorization', await as())).body.status).toBe('PENDING');
+      expect((await server().get(`/${demoId}`).set(await as())).body.status).toBe('PENDING');
       expect(amqp.publish).not.toHaveBeenCalled();
     });
   });

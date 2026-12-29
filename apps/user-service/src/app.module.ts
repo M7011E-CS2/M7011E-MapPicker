@@ -4,6 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule, JwtAuthGuard, RolesGuard } from 'auth';
 import { HealthModule } from './health/health.module.js';
+import { IdentityModule } from './identity/identity.module.js';
 import { CreateUsers1765670400000 } from './migrations/1765670400000-CreateUsers.js';
 import { UniqueSteam64Id1765756800000 } from './migrations/1765756800000-UniqueSteam64Id.js';
 import { User } from './users/user.entity.js';
@@ -28,6 +29,7 @@ import { UsersModule } from './users/users.module.js';
     AuthModule,
     HealthModule,
     UsersModule,
+    IdentityModule,
   ],
   providers: [
     // Global guards run in this order:

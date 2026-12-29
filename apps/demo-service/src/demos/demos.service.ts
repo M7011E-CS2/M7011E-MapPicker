@@ -333,7 +333,7 @@ export class DemosService {
 
   // ---------------------------------------------------------------- helpers
 
-  /** The owner is always the Steam64 ID from the token. A user without one has no demos (409). */
+  /** The owner is always the caller's Steam64 ID, set by the gateway. A user without one has no demos (409). */
   private requireSteam64Id(user: AuthUser): string {
     if (!user.steam64Id) throw new ConflictException('Link your Steam account before uploading demos');
     return user.steam64Id;
