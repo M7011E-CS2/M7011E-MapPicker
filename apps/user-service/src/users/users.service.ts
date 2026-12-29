@@ -21,6 +21,19 @@ export class UsersService {
   }
 
   /**
+   * The Steam64 ID other services may use for this user, or null if the user has no row, has not
+   * linked one, or has not given consent (withdrawing consent takes effect on the next request).
+   * Runs on every gateway request that needs it, so it reads only the two columns it uses.
+   */
+  async findSteam64Id(userId: string): Promise<string | null> {
+    const user = await this.users.findOne({
+      select: { steam64Id: true, consentGiven: true },
+      where: { id: userId },
+    });
+    return user?.consentGiven ? user.steam64Id : null;
+  }
+
+  /**
    * The user's row, created on their first visit.
    *
    * The insert is `INSERT ... ON CONFLICT DO NOTHING`, one statement: if two requests

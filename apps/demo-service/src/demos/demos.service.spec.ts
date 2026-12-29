@@ -163,7 +163,7 @@ describe('DemosService', () => {
       });
     });
 
-    it('409 when the token has no Steam64 ID, nothing stored', async () => {
+    it('409 when the caller has no Steam64 ID, nothing stored', async () => {
       await expect(makeService().create(userWithoutSteam, 100 * MB)).rejects.toBeInstanceOf(ConflictException);
       expect(dataSource.transaction).not.toHaveBeenCalled();
     });
@@ -216,7 +216,7 @@ describe('DemosService', () => {
       );
     });
 
-    it('409 without a Steam64 ID in the token', async () => {
+    it('409 when the caller has no Steam64 ID', async () => {
       await expect(makeService().list(userWithoutSteam, 20)).rejects.toBeInstanceOf(ConflictException);
     });
   });

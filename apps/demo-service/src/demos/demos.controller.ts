@@ -25,14 +25,16 @@ import { UploadUrlResponse } from './dto/upload-url.response.js';
  * No path prefix: the ingress strips `/api/demos`, so public `POST /api/demos/:id/complete`
  * arrives here as `POST /:id/complete`.
  *
- * The owner is ALWAYS the Steam64 ID in the verified token (@CurrentUser), never a value from the
- * URL or body. A token without one → 409. Another user's demo answers 404, like a missing one.
+ * The owner is ALWAYS @CurrentUser's steam64Id, never a value from the URL or body. It is not in
+ * the token: the gateway looks it up in user-service and sets the X-Steam64-Id header, which the
+ * guard reads because this service uses AuthModule.forRoot({ gatewayIdentity: true }).
+ * No linked Steam account → 409. Another user's demo answers 404, like a missing one.
  * The global JwtAuthGuard gives 401 without a valid token; the ValidationPipe gives 400.
  */
 @ApiTags('demos')
 @ApiBearerAuth()
 @ApiUnauthorizedResponse({ description: 'Missing, invalid or expired Keycloak token' })
-@ApiConflictResponse({ description: 'No Steam account linked to this user (no steam64_id in the token)' })
+@ApiConflictResponse({ description: 'No Steam account linked to this user (or consent withdrawn)' })
 @Controller()
 export class DemosController {
   constructor(private readonly demos: DemosService) {}

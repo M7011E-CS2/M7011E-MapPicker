@@ -4,7 +4,7 @@ import type { AuthUser } from './auth-user.js';
 
 /**
  * Marks a route (or a whole controller) as reachable without a token.
- * AGENTS.md: only /health and /metrics may be public.
+ * AGENTS.md: only /health, /metrics and user-service's /internal/identity may be public.
  */
 export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
 

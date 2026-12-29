@@ -33,7 +33,7 @@ apps/
   stats-service/            wins/losses per player and map
   recommendation-service/   group map ranking, lobby WebSocket (Redis only)
   leetify-service/          fetches matches from Leetify API (Redis cache only)
-  demoparcer-service/       extracts data from cs2 demo files
+  demo-parser-service/      extracts data from cs2 demo files
 packages/
   contracts/                shared event payload types + DTOs (types only)
   auth/                     shared Keycloak JWT guard + roles decorator
@@ -83,6 +83,9 @@ Before saying a task is done: run lint, build and tests for every package you ch
 9. **User identity = Keycloak `sub`.** Use it as `user_id` everywhere. Do not copy
    emails, names or passwords into service databases.
 10. **`user.deleted` must be handled by every service** that stores user data (GDPR).
+11. **The caller's Steam64 ID comes only from `AuthUser.steam64Id`**, set by the gateway in services
+    using `AuthModule.forRoot({ gatewayIdentity: true })`. Never take it from the URL or body to
+    decide ownership.
 
 ## NestJS conventions
 
@@ -100,7 +103,7 @@ Before saying a task is done: run lint, build and tests for every package you ch
 ## Security rules
 
 - Every endpoint is protected by the shared JWT guard unless explicitly marked public
-  (only `/health` and `/metrics`).
+  (only `/health`, `/metrics` and user-service's `/internal/identity`, which the gateway calls).
 - Check roles/ownership server-side: a user may only read stats of groups they belong to.
 - No raw SQL string concatenation. Use the ORM or parameterized queries (SQL injection).
 - Never render user input as HTML in the frontend (no `dangerouslySetInnerHTML`) (XSS).

@@ -2,8 +2,10 @@ import { type ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { Reflector } from '@nestjs/core';
 import { createLocalJWKSet, exportJWK, generateKeyPair, type JWTPayload, SignJWT } from 'jose';
+import type { AuthOptions } from './auth.module.js';
 import type { AuthUser } from './auth-user.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
+import { TokenVerifier } from './token-verifier.js';
 
 const ISSUER = 'https://keycloak.test/realms/mappick';
 const USER_ID = 'b6f1c7e2-0000-4000-8000-000000000001';
@@ -34,7 +36,7 @@ function sign(payload: JWTPayload, opts: { key?: CryptoKey; issuer?: string; exp
     .sign(opts.key ?? privateKey);
 }
 
-function makeGuard(config: Record<string, string> = {}, isPublic = false) {
+function makeGuard(config: Record<string, string> = {}, isPublic = false, options?: AuthOptions) {
   const values: Record<string, string> = { KEYCLOAK_ISSUER: ISSUER, ...config };
   const configService = {
     getOrThrow: (key: string) => {
@@ -44,7 +46,8 @@ function makeGuard(config: Record<string, string> = {}, isPublic = false) {
     get: (key: string) => values[key],
   } as unknown as ConfigService;
   const reflector = { getAllAndOverride: vi.fn().mockReturnValue(isPublic) } as unknown as Reflector;
-  return new JwtAuthGuard(keySet, reflector, configService);
+  // The real verifier, so these tests still cover the whole path from header to request.user.
+  return new JwtAuthGuard(new TokenVerifier(keySet, configService), reflector, options);
 }
 
 function contextWith(authorization?: string, type = 'http') {
@@ -69,35 +72,48 @@ describe('JwtAuthGuard', () => {
     expect(request.user).toEqual({ userId: USER_ID, roles: ['user', 'offline_access'], steam64Id: null });
   });
 
-  describe('steam64_id claim', () => {
-    it('present and valid → request.user.steam64Id', async () => {
-      const { context, request } = contextWith(`Bearer ${await sign({ sub: USER_ID, steam64_id: STEAM64_ID })}`);
+  describe('Steam64 ID from the gateway (X-Steam64-Id)', () => {
+    const ON = { gatewayIdentity: true };
 
-      await expect(makeGuard().canActivate(context)).resolves.toBe(true);
-      expect(request.user?.steam64Id).toBe(STEAM64_ID);
-    });
+    /** Runs the guard for a logged-in user (always allowed) and returns the resulting steam64Id. */
+    async function steam64IdFor(options: AuthOptions | undefined, header?: unknown, claims: JWTPayload = {}) {
+      const { context, request } = contextWith(`Bearer ${await sign({ sub: USER_ID, ...claims })}`);
+      if (header !== undefined) request.headers['x-steam64-id'] = header;
+      await expect(makeGuard({}, false, options).canActivate(context)).resolves.toBe(true);
+      return request.user?.steam64Id;
+    }
 
-    it('missing (no Steam ID linked yet) → null, the request is still allowed', async () => {
-      const { context, request } = contextWith(`Bearer ${await sign({ sub: USER_ID })}`);
-
-      await expect(makeGuard().canActivate(context)).resolves.toBe(true);
-      expect(request.user?.steam64Id).toBeNull();
+    it('on: valid header → request.user.steam64Id', async () => {
+      await expect(steam64IdFor(ON, STEAM64_ID)).resolves.toBe(STEAM64_ID);
     });
 
     it.each([
+      ['missing', undefined],
+      ['empty', ''],
       ['too short', '7656119803420227'],
       ['too long', '765611980342022750'],
       ['not digits', '7656119803420227x'],
       ['wrong prefix (not an individual account)', '12345678901234567'],
-      ['a number instead of a string', 76561198034202275],
-      ['empty string', ''],
-      ['an object', { id: STEAM64_ID }],
       ['surrounded by whitespace', ` ${STEAM64_ID} `],
-    ])('malformed (%s) → null', async (_, claim) => {
-      const { context, request } = contextWith(`Bearer ${await sign({ sub: USER_ID, steam64_id: claim })}`);
+      ['repeated, joined by Node', `${STEAM64_ID}, ${STEAM64_ID}`],
+      ['repeated, as an array', [STEAM64_ID, STEAM64_ID]],
+    ])('on: %s header → null, the request is still allowed', async (_, header) => {
+      await expect(steam64IdFor(ON, header)).resolves.toBeNull();
+    });
 
-      await expect(makeGuard().canActivate(context)).resolves.toBe(true);
-      expect(request.user?.steam64Id).toBeNull();
+    it.each([
+      ['no options (plain AuthModule)', undefined],
+      ['forRoot() without options', {}],
+      ['gatewayIdentity: false', { gatewayIdentity: false }],
+    ])('off, %s: valid header → null', async (_, options) => {
+      await expect(steam64IdFor(options, STEAM64_ID)).resolves.toBeNull();
+    });
+
+    it.each([
+      ['on', ON],
+      ['off', undefined],
+    ])('%s: a steam64_id claim in the token is ignored', async (_, options) => {
+      await expect(steam64IdFor(options, undefined, { steam64_id: STEAM64_ID })).resolves.toBeNull();
     });
   });
 
@@ -121,16 +137,6 @@ describe('JwtAuthGuard', () => {
   it('still requires a token in any other non-HTTP context (fails closed)', async () => {
     const { context } = contextWith(undefined, 'ws');
     await expect(makeGuard().canActivate(context)).rejects.toBeInstanceOf(UnauthorizedException);
-  });
-
-  it('fails fast when KEYCLOAK_ISSUER is not configured', () => {
-    const configService = {
-      getOrThrow: () => {
-        throw new Error('missing KEYCLOAK_ISSUER');
-      },
-      get: () => undefined,
-    } as unknown as ConfigService;
-    expect(() => new JwtAuthGuard(keySet, {} as Reflector, configService)).toThrow('KEYCLOAK_ISSUER');
   });
 
   describe('401', () => {
