@@ -9,6 +9,7 @@ import { DemoUpload } from './demos/demo-upload.entity.js';
 import { DemosModule } from './demos/demos.module.js';
 import { EventsModule } from './events/events.module.js';
 import { CreateDemoUploads1797810188309 } from './migrations/1797810188309-CreateDemoUploads.js';
+import { AddPlayedAt1798578000000 } from './migrations/1798578000000-AddPlayedAt.js';
 import { StorageModule } from './storage/storage.module.js';
 
 /**
@@ -25,7 +26,7 @@ import { StorageModule } from './storage/storage.module.js';
         type: 'postgres',
         url: config.getOrThrow<string>('DATABASE_URL'),
         entities: [DemoUpload],
-        migrations: [CreateDemoUploads1797810188309],
+        migrations: [CreateDemoUploads1797810188309, AddPlayedAt1798578000000],
         migrationsRun: true,
         synchronize: false,
       }),

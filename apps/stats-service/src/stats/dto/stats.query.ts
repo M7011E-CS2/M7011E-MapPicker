@@ -17,6 +17,17 @@ export class HistoryQueryDto {
   to?: Date;
 }
 
+/** GET /players/:steam64Id/demos?limit= */
+export class DemosQueryDto {
+  @ApiPropertyOptional({ minimum: 1, maximum: 100, default: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit: number = 20;
+}
+
 /** GET /players/:steam64Id/matches?map=&limit= */
 export class MatchesQueryDto {
   @ApiPropertyOptional({ example: 'de_inferno', description: 'Only matches on this map' })

@@ -9,12 +9,14 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import type { DemoMatch } from './demo-match.entity.js';
+import { DemoMatchResponse } from './dto/demo-match.response.js';
 import { SnapshotResponse } from './dto/history.response.js';
 import { MapStatsResponse } from './dto/map-stats.response.js';
 import { MatchResponse } from './dto/match.response.js';
 import { PlayerParamsDto } from './dto/player.params.js';
 import { ProfileResponse, type SkillRatingsResponse } from './dto/profile.response.js';
-import { HistoryQueryDto, MatchesQueryDto } from './dto/stats.query.js';
+import { DemosQueryDto, HistoryQueryDto, MatchesQueryDto } from './dto/stats.query.js';
 import type { PlayerMatch } from './player-match.entity.js';
 import type { PlayerProfile } from './player-profile.entity.js';
 import type { ProfileSnapshot } from './profile-snapshot.entity.js';
@@ -133,6 +135,23 @@ export class StatsController {
   async getMatches(@Param() { steam64Id }: PlayerParamsDto, @Query() query: MatchesQueryDto): Promise<MatchResponse[]> {
     const matches = await this.stats.listMatches(steam64Id, { map: query.map, limit: query.limit ?? 50 });
     return matches.map((m) => this.toMatchResponse(m));
+  }
+
+  @Get(':steam64Id/demos')
+  @ApiOperation({
+    summary: "The player's matches from uploaded demos, newest first (computed by MapPick, not Leetify data)",
+    description: 'Not included in the per-map totals. An unknown player gets an empty array, not 404.',
+  })
+  @ApiOkResponse({ type: [DemoMatchResponse] })
+  async getDemos(@Param() { steam64Id }: PlayerParamsDto, @Query() query: DemosQueryDto): Promise<DemoMatchResponse[]> {
+    const matches = await this.stats.listDemoMatches(steam64Id, query.limit ?? 20);
+    return matches.map((m) => this.toDemoMatchResponse(m));
+  }
+
+  /** Drops steam64_id (already in the URL) and the internal match_key and created_at. */
+  private toDemoMatchResponse({ steam64Id, matchKey, createdAt, ...response }: DemoMatch): DemoMatchResponse {
+    void [steam64Id, matchKey, createdAt];
+    return response;
   }
 
   /** Drops steam64_id: it is already in the URL. */

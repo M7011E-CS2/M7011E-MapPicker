@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import type { ImportedMatch, MapStatsSnapshot, ProfileImportedEvent } from 'contracts';
-import { DataSource, Repository } from 'typeorm';
+import type { DemoParsedEvent, ImportedMatch, MapStatsSnapshot, ProfileImportedEvent } from 'contracts';
+import { DataSource, type EntityManager, In, Repository } from 'typeorm';
 import { CompetitiveRank } from './competitive-rank.entity.js';
+import { DemoMatch } from './demo-match.entity.js';
 import { PlayerMatch } from './player-match.entity.js';
 import { PlayerProfile } from './player-profile.entity.js';
 import { ProfileSnapshot } from './profile-snapshot.entity.js';
+import { RegisteredPlayer } from './registered-player.entity.js';
 
 /** One row of the per-map query. */
 export interface MapStats {
@@ -104,6 +106,7 @@ export class StatsService {
     @InjectRepository(PlayerMatch) private readonly matches: Repository<PlayerMatch>,
     @InjectRepository(CompetitiveRank) private readonly competitiveRanks: Repository<CompetitiveRank>,
     @InjectRepository(ProfileSnapshot) private readonly snapshots: Repository<ProfileSnapshot>,
+    @InjectRepository(DemoMatch) private readonly demoMatches: Repository<DemoMatch>,
   ) {}
 
   /**
@@ -249,6 +252,70 @@ export class StatsService {
     });
   }
 
+  /** player.linked: from now on the player's stats may be stored from any demo they are in. */
+  async registerPlayer(steam64Id: string, occurredAt: string): Promise<void> {
+    await this.setRegistered(this.dataSource.manager, steam64Id, true, occurredAt);
+  }
+
+  /** Newer wins, like upsertProfile: the WHERE skips an event older than the stored state. */
+  private async setRegistered(manager: EntityManager, steam64Id: string, registered: boolean, occurredAt: string): Promise<void> {
+    await manager.query(
+      `INSERT INTO registered_players (steam64_id, registered, changed_at)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (steam64_id) DO UPDATE SET
+         registered = EXCLUDED.registered,
+         changed_at = EXCLUDED.changed_at
+       WHERE registered_players.changed_at < EXCLUDED.changed_at`,
+      [steam64Id, registered, occurredAt],
+    );
+  }
+
+  /**
+   * Store a parsed demo for the players we may store: the registered ones, plus the uploader unless
+   * they have unlinked since (a demo.parsed that arrives after player.unlinked must not bring deleted
+   * data back). Everyone else is dropped. Returns how many rows were added.
+   *
+   * ON CONFLICT DO NOTHING covers both keys: (demo_id, steam64_id) for a repeated message, and
+   * (steam64_id, match_key) for a match the player already has from another upload.
+   */
+  async addDemoMatch(event: DemoParsedEvent): Promise<number> {
+    return this.dataSource.transaction(async (manager) => {
+      // Makes link/unlink events wait until this transaction ends (other demos don't wait). Without it,
+      // an unlink between the check and the insert would delete first and leave the new row behind.
+      await manager.query('LOCK TABLE registered_players IN SHARE MODE');
+      const known = await manager.findBy(RegisteredPlayer, { steam64Id: In(event.players.map((p) => p.steam64Id)) });
+      const registered = new Map(known.map((r) => [r.steam64Id, r.registered]));
+      // The uploader without a row counts as registered: demo-service only accepts linked players.
+      const allowed = event.players.filter((p) => registered.get(p.steam64Id) ?? p.steam64Id === event.steam64Id);
+      if (allowed.length === 0) return 0;
+
+      const result = await manager
+        .createQueryBuilder()
+        .insert()
+        .into(DemoMatch)
+        .values(
+          allowed.map((player) => ({
+            ...player,
+            demoId: event.demoId,
+            uploadedByPlayer: player.steam64Id === event.steam64Id,
+            matchKey: event.matchKey,
+            playedAt: new Date(event.playedAt),
+            mapName: event.mapName,
+            dataSource: event.dataSource,
+          })),
+        )
+        .orIgnore() // ON CONFLICT DO NOTHING
+        .returning('demo_id')
+        .execute();
+      return (result.raw as unknown[]).length;
+    });
+  }
+
+  /** The player's matches from demos, newest first. */
+  listDemoMatches(steam64Id: string, limit: number): Promise<DemoMatch[]> {
+    return this.demoMatches.find({ where: { steam64Id }, order: { playedAt: 'DESC' }, take: limit });
+  }
+
   /** Per-map totals for one player, most played map first. Empty array if no matches. */
   async mapStats(steam64Id: string): Promise<MapStats[]> {
     const rows: Array<{
@@ -317,9 +384,13 @@ export class StatsService {
   /**
    * GDPR (AGENTS.md rule 10): remove everything stored about the player, in one transaction.
    * Called on player.unlinked, i.e. when no account is linked to this Steam64 ID any more.
+   * Also remembers the player as not registered, so later demos don't store them again.
+   * Other players' rows from the same demos stay.
    */
-  async deletePlayer(steam64Id: string): Promise<void> {
+  async deletePlayer(steam64Id: string, occurredAt: string): Promise<void> {
     await this.dataSource.transaction(async (manager) => {
+      await this.setRegistered(manager, steam64Id, false, occurredAt);
+      await manager.delete(DemoMatch, { steam64Id });
       await manager.delete(PlayerMatch, { steam64Id });
       await manager.delete(ProfileSnapshot, { steam64Id });
       await manager.delete(CompetitiveRank, { steam64Id }); // also cascades from the profile

@@ -1,3 +1,4 @@
+import { zstdCompressSync } from 'node:zlib';
 import { AmqpConnection, Nack } from '@golevelup/nestjs-rabbitmq';
 import { Global, type INestApplication, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -166,6 +167,7 @@ describe('demo-service (e2e, real Postgres)', () => {
       ['size above 500 MiB', { size: 500 * MB + 1 }],
       ['size as a string', { size: '2048' }],
       ['no size', {}],
+      ['playedAt that is not a date', { size: 2 * MB, playedAt: 'yesterday' }],
       ['an unknown field (e.g. trying to pick the owner)', { size: 2 * MB, steam64Id: BOB }],
     ])('POST / → 400 for %s, nothing stored', async (_, body) => {
       await server().post('/').set('Authorization', await as()).send(body).expect(400);
@@ -250,6 +252,28 @@ describe('demo-service (e2e, real Postgres)', () => {
       expect(res.body).toEqual(expect.objectContaining({ status: 'FAILED', failReason: 'INVALID_FILE' }));
       expect(storage.files.size).toBe(0);
       expect(publishedKeys()).toEqual([Events.DemoStatusChanged]);
+    });
+
+    it('a .dem.zst with playedAt → QUEUED, and playedAt reaches the response and demo.uploaded', async () => {
+      const auth = await as();
+      const file = zstdCompressSync(demoFile(2 * MB));
+      const playedAt = new Date(Date.now() - 86_400_000).toISOString();
+      // An empty 2 MiB file compresses to almost nothing: pad it over the 1 KiB minimum.
+      const padded = Buffer.concat([file, Buffer.alloc(2048)]);
+      const created = await server().post('/').set('Authorization', auth).send({ size: padded.length, playedAt }).expect(201);
+      const demoId = created.body.demoId as string;
+      upload(ALICE, demoId, padded);
+
+      const res = await server().post(`/${demoId}/complete`).set('Authorization', auth).expect(200);
+      expect(res.body).toEqual(expect.objectContaining({ status: 'QUEUED', playedAt }));
+      expect(amqp.publish.mock.calls[0][2]).toEqual(expect.objectContaining({ demoId, playedAt }));
+    });
+
+    it('playedAt in the far past is ignored, not rejected', async () => {
+      const auth = await as();
+      const created = await server().post('/').set('Authorization', auth).send({ size: 2 * MB, playedAt: '2001-01-01T00:00:00Z' }).expect(201);
+      const res = await server().get(`/${created.body.demoId}`).set('Authorization', auth).expect(200);
+      expect(res.body.playedAt).toBeNull();
     });
 
     it('wrong size → FAILED/INVALID_FILE', async () => {

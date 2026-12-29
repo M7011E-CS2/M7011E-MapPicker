@@ -44,10 +44,10 @@ export class DemosController {
     description: 'Upload the file with the link, then call POST /api/demos/:id/complete.',
   })
   @ApiCreatedResponse({ type: UploadUrlResponse })
-  @ApiBadRequestResponse({ description: 'size missing, not a whole number, below 1 KiB or above 500 MiB' })
+  @ApiBadRequestResponse({ description: 'size missing, not a whole number, below 1 KiB or above 500 MiB; or playedAt not an ISO 8601 date' })
   @ApiTooManyRequestsResponse({ description: 'Too many active demos for this user, or the queue is full' })
   create(@CurrentUser() user: AuthUser, @Body() body: CreateDemoDto): Promise<UploadUrlResponse> {
-    return this.demos.create(user, body.size);
+    return this.demos.create(user, body.size, body.playedAt);
   }
 
   @Get()

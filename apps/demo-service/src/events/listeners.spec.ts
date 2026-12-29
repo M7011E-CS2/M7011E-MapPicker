@@ -11,7 +11,13 @@ const DEMO_ID = '0b5e3c1a-7d2f-4c8e-9a61-3f4d2b1c0e9a';
 const envelope = { eventId: 'evt-1', occurredAt: '2026-12-21T10:05:00.000Z' };
 
 const processing: DemoProcessingEvent = { ...envelope, demoId: DEMO_ID };
-const parsed: DemoParsedEvent = { ...envelope, demoId: DEMO_ID, steam64Id: STEAM64_ID, jobMs: 4200 };
+/** Only the fields demo-service reads; the stats fields are stats-service's business. */
+const parsed: Pick<DemoParsedEvent, 'eventId' | 'occurredAt' | 'demoId' | 'steam64Id' | 'jobMs'> = {
+  ...envelope,
+  demoId: DEMO_ID,
+  steam64Id: STEAM64_ID,
+  jobMs: 4200,
+};
 const failed: DemoFailedEvent = { ...envelope, demoId: DEMO_ID, steam64Id: STEAM64_ID, jobMs: 900, reason: 'PLAYER_NOT_IN_DEMO' };
 const unlinked: PlayerUnlinkedEvent = { ...envelope, steam64Id: STEAM64_ID };
 

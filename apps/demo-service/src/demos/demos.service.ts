@@ -14,7 +14,7 @@ import {
 } from 'contracts';
 import { DataSource, Repository } from 'typeorm';
 import { StorageService, UPLOAD_URL_TTL_SECONDS } from '../storage/storage.service.js';
-import { DEMO_HEADER_LENGTH, demoKey, isDemoHeader } from './demo-file.js';
+import { DETECT_BYTES, demoKey, isDemoFile } from './demo-file.js';
 import { DemoUpload } from './demo-upload.entity.js';
 import type { DemoResponse } from './dto/demo.response.js';
 import type { UploadUrlResponse } from './dto/upload-url.response.js';
@@ -31,6 +31,16 @@ export const WORKERS_CACHE_MS = 10_000;
  * Any fixed number works; it only has to differ from the cleanup job's key.
  */
 export const CREATE_LOCK_KEY = 701_100_001;
+
+/**
+ * Options for every publish. Without a timeout, publish() waits until RabbitMQ is back, and
+ * /complete or the cleanup job would hang with it. After 5 s it throws, which the callers handle.
+ */
+const PUBLISH_OPTIONS = { persistent: true, timeout: 5000 };
+
+/** playedAt is only believed from 365 days ago up to 5 minutes ahead (a client clock may run fast). */
+const PLAYED_AT_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+const PLAYED_AT_MAX_AHEAD_MS = 5 * 60 * 1000;
 
 /** Upper bound of rows one cleanup step handles per run, so a backlog can't make one run take minutes. */
 const CLEANUP_BATCH = 500;
@@ -57,10 +67,11 @@ interface ChangedRow {
   sizeBytes: number;
   status: DemoStatus;
   failReason: DemoFailReason | null;
+  playedAt: Date | null;
 }
 
 /** RETURNING list for every conditional update: camelCase aliases, so rows map 1:1 to ChangedRow. */
-const RETURNING = `RETURNING id, steam64_id AS "steam64Id", size_bytes AS "sizeBytes", status, fail_reason AS "failReason"`;
+const RETURNING = `RETURNING id, steam64_id AS "steam64Id", size_bytes AS "sizeBytes", status, fail_reason AS "failReason", played_at AS "playedAt"`;
 
 /**
  * All demo-service logic: the upload flow, the status/estimate, the status changes caused by
@@ -111,7 +122,7 @@ export class DemosService {
    * commits, so it counts the first one's row. The lock is released by COMMIT/ROLLBACK. It is global
    * (not per user) because the total-bytes limit covers all users; creates are short and rare.
    */
-  async create(user: AuthUser, sizeBytes: number): Promise<UploadUrlResponse> {
+  async create(user: AuthUser, sizeBytes: number, playedAt?: string): Promise<UploadUrlResponse> {
     const steam64Id = this.requireSteam64Id(user);
     const id = randomUUID();
 
@@ -134,7 +145,13 @@ export class DemosService {
       if (Number(totalBytes) + sizeBytes > this.maxTotalBytes) {
         throw new HttpException('The demo queue is full; try again in a few minutes', HttpStatus.TOO_MANY_REQUESTS);
       }
-      await manager.insert(DemoUpload, { id, steam64Id, sizeBytes, status: 'PENDING' });
+      await manager.insert(DemoUpload, {
+        id,
+        steam64Id,
+        sizeBytes,
+        status: 'PENDING',
+        playedAt: believablePlayedAt(playedAt),
+      });
     });
 
     // Signing is a local calculation, so it is done after the commit (no lock held while signing).
@@ -175,8 +192,8 @@ export class DemosService {
     const storedSize = await this.storage.getObjectSize(key);
     if (storedSize === null) throw new ConflictException('The file has not been uploaded yet');
 
-    // Size first: if it is wrong, the header doesn't need to be read.
-    const valid = storedSize === demo.sizeBytes && isDemoHeader(await this.storage.readFirstBytes(key, DEMO_HEADER_LENGTH));
+    // Size first: if it is wrong, the file doesn't need to be read.
+    const valid = storedSize === demo.sizeBytes && (await isDemoFile(await this.storage.readFirstBytes(key, DETECT_BYTES)));
 
     const changed = valid
       ? await this.changeStatus(
@@ -265,7 +282,8 @@ export class DemosService {
    */
   async resendUnpublished(): Promise<number> {
     const rows: ChangedRow[] = await this.demos.query(
-      `SELECT id, steam64_id AS "steam64Id", size_bytes AS "sizeBytes", status, fail_reason AS "failReason"
+      `SELECT id, steam64_id AS "steam64Id", size_bytes AS "sizeBytes", status, fail_reason AS "failReason",
+              played_at AS "playedAt"
          FROM demo_uploads
         WHERE status = 'QUEUED' AND published_at IS NULL AND queued_at < now() - interval '1 minute'
         ORDER BY queued_at
@@ -367,9 +385,10 @@ export class DemosService {
       steam64Id: row.steam64Id,
       objectKey: demoKey(row.steam64Id, row.id),
       sizeBytes: row.sizeBytes,
+      ...(row.playedAt ? { playedAt: row.playedAt.toISOString() } : {}), // left out when unknown
     };
     try {
-      await this.amqp.publish(EXCHANGE, Events.DemoUploaded, event, { persistent: true });
+      await this.amqp.publish(EXCHANGE, Events.DemoUploaded, event, PUBLISH_OPTIONS);
     } catch (error) {
       this.logger.warn(`demo.uploaded for demo ${row.id} not published, the cleanup job will retry: ${errorName(error)}`);
       return;
@@ -389,7 +408,7 @@ export class DemosService {
       failReason: row.failReason,
     };
     try {
-      await this.amqp.publish(EXCHANGE, Events.DemoStatusChanged, event, { persistent: true });
+      await this.amqp.publish(EXCHANGE, Events.DemoStatusChanged, event, PUBLISH_OPTIONS);
     } catch (error) {
       this.logger.warn(`demo.status_changed for demo ${row.id} not published: ${errorName(error)}`);
     }
@@ -477,6 +496,18 @@ export class DemosService {
   }
 }
 
+/**
+ * playedAt comes from the browser (the file's modification time), so it is only a hint. A wrong
+ * clock must not block the upload: a value outside the limits is dropped, not rejected.
+ */
+function believablePlayedAt(value: string | undefined): Date | null {
+  if (!value) return null;
+  const playedAt = new Date(value);
+  const ageMs = Date.now() - playedAt.getTime();
+  // An unreadable date gives NaN, and every comparison with NaN is false.
+  return ageMs >= -PLAYED_AT_MAX_AHEAD_MS && ageMs <= PLAYED_AT_MAX_AGE_MS ? playedAt : null;
+}
+
 /** Raw rows give BIGINT as a string; everything else is already the right type. */
 function toChangedRow(row: ChangedRow): ChangedRow {
   return { ...row, sizeBytes: Number(row.sizeBytes) };
@@ -489,6 +520,7 @@ function toResponse(demo: DemoUpload): DemoResponse {
     status: demo.status,
     failReason: demo.failReason,
     sizeBytes: demo.sizeBytes,
+    playedAt: demo.playedAt,
     createdAt: demo.createdAt,
     queuedAt: demo.queuedAt,
     parseStartedAt: demo.parseStartedAt,

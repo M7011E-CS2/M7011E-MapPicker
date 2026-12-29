@@ -1,4 +1,5 @@
-import { DEMO_HEADER_LENGTH, MAX_DEMO_BYTES, MIN_DEMO_BYTES, demoKey, isDemoHeader } from './demo-file.js';
+import { zstdCompressSync } from 'node:zlib';
+import { DEMO_HEADER_LENGTH, DETECT_BYTES, MAX_DEMO_BYTES, MIN_DEMO_BYTES, demoKey, isDemoFile, isDemoHeader, isZstd } from './demo-file.js';
 
 describe('demo-file', () => {
   it('size limits are 1 KiB to 500 MiB', () => {
@@ -39,6 +40,40 @@ describe('demo-file', () => {
       ['a zip file', Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0])],
     ])('rejects %s', (_, bytes) => {
       expect(isDemoHeader(bytes)).toBe(false);
+    });
+  });
+
+  describe('isDemoFile', () => {
+    // Pseudo-random bytes hardly compress, so the compressed file is larger than the slice.
+    const noise = Buffer.alloc(1024 * 1024);
+    for (let i = 0, x = 1; i < noise.length; i++) noise[i] = (x = (x * 48271) % 2147483647) & 0xff;
+    const demo = Buffer.concat([Buffer.from('PBDEMS2\0', 'latin1'), noise]);
+
+    it('accepts a plain demo', async () => {
+      expect(await isDemoFile(demo.subarray(0, DETECT_BYTES))).toBe(true);
+    });
+
+    it('accepts a Zstandard demo from its first 256 KiB only', async () => {
+      const packed = zstdCompressSync(demo);
+      expect(packed.length).toBeGreaterThan(DETECT_BYTES);
+      expect(isZstd(packed)).toBe(true);
+      expect(await isDemoFile(packed.subarray(0, DETECT_BYTES))).toBe(true);
+    });
+
+    it('accepts a whole Zstandard file smaller than the slice', async () => {
+      expect(await isDemoFile(zstdCompressSync(demo.subarray(0, 2000)))).toBe(true);
+    });
+
+    it.each([
+      ['garbage', Buffer.from('this is not a demo at all')],
+      ['an empty file', Buffer.alloc(0)],
+      ['a Zstandard file with something else inside', zstdCompressSync(Buffer.from('HL2DEMO\0 and more text'))],
+      ['a Zstandard file whose content is shorter than the header', zstdCompressSync(Buffer.from('PBDEMS2'))],
+      ['only the Zstandard magic number (slice too short)', Buffer.from([0x28, 0xb5, 0x2f, 0xfd])],
+      ['a Zstandard slice that ends before the first block', zstdCompressSync(demo).subarray(0, 12)],
+      ['the Zstandard magic number followed by garbage', Buffer.concat([Buffer.from([0x28, 0xb5, 0x2f, 0xfd]), noise.subarray(0, 100)])],
+    ])('rejects %s', async (_, bytes) => {
+      expect(await isDemoFile(bytes)).toBe(false);
     });
   });
 });

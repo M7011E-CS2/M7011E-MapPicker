@@ -1,6 +1,8 @@
 import type { ImportedMatch, ProfileImportedEvent } from 'contracts';
 import type { DataSource, Repository } from 'typeorm';
 import { CompetitiveRank } from './competitive-rank.entity.js';
+import { demoParsed } from '../../test/demo-parsed.fixture.js';
+import { DemoMatch } from './demo-match.entity.js';
 import { PlayerMatch } from './player-match.entity.js';
 import { PlayerProfile } from './player-profile.entity.js';
 import { ProfileSnapshot } from './profile-snapshot.entity.js';
@@ -58,8 +60,10 @@ const match: ImportedMatch = {
 type Mock = ReturnType<typeof vi.fn>;
 
 describe('StatsService', () => {
-  let dataSource: { query: Mock; transaction: Mock };
-  let manager: { query: Mock; delete: Mock; insert: Mock };
+  let dataSource: { query: Mock; transaction: Mock; manager: unknown };
+  let manager: { query: Mock; delete: Mock; insert: Mock; findBy: Mock; createQueryBuilder: Mock };
+  let insertBuilder: Record<string, Mock>;
+  let demoMatches: { find: Mock };
   let profiles: { findOneBy: Mock };
   let matches: { find: Mock };
   let competitiveRanks: { find: Mock };
@@ -68,8 +72,18 @@ describe('StatsService', () => {
   let service: StatsService;
 
   beforeEach(() => {
-    manager = { query: vi.fn(), delete: vi.fn().mockResolvedValue({}), insert: vi.fn().mockResolvedValue({}) };
+    insertBuilder = { execute: vi.fn().mockResolvedValue({ raw: [{}, {}] }) };
+    for (const step of ['insert', 'into', 'values', 'orIgnore', 'returning']) insertBuilder[step] = vi.fn().mockReturnValue(insertBuilder);
+    manager = {
+      query: vi.fn(),
+      delete: vi.fn().mockResolvedValue({}),
+      insert: vi.fn().mockResolvedValue({}),
+      findBy: vi.fn().mockResolvedValue([]),
+      createQueryBuilder: vi.fn().mockReturnValue(insertBuilder),
+    };
+    demoMatches = { find: vi.fn().mockResolvedValue([]) };
     dataSource = {
+      manager,
       query: vi.fn(),
       // Run the work with the mocked transaction manager, like TypeORM does.
       transaction: vi.fn((work: (m: typeof manager) => Promise<unknown>) => work(manager)),
@@ -86,6 +100,7 @@ describe('StatsService', () => {
       matches as unknown as Repository<PlayerMatch>,
       competitiveRanks as unknown as Repository<CompetitiveRank>,
       snapshots as unknown as Repository<ProfileSnapshot>,
+      demoMatches as unknown as Repository<DemoMatch>,
     );
   });
 
@@ -348,11 +363,66 @@ describe('StatsService', () => {
     });
   });
 
-  it('deletePlayer removes matches, history, ranks and profile in one transaction', async () => {
-    await service.deletePlayer(STEAM64_ID);
+  describe('addDemoMatch', () => {
+    const [REGISTERED, UNLINKED, UNKNOWN] = ['76561198000000001', '76561198000000002', '76561198000000003'];
+    const event = demoParsed(STEAM64_ID, [REGISTERED, UNLINKED, UNKNOWN]);
+    const rows = () => insertBuilder.values.mock.calls[0][0] as { steam64Id: string; uploadedByPlayer: boolean }[];
+
+    it('stores the uploader and the registered players only, asked for with one query', async () => {
+      manager.findBy.mockResolvedValue([
+        { steam64Id: REGISTERED, registered: true },
+        { steam64Id: UNLINKED, registered: false },
+      ]);
+      await expect(service.addDemoMatch(event)).resolves.toBe(2);
+
+      expect(manager.findBy).toHaveBeenCalledTimes(1);
+      expect(rows().map((r) => [r.steam64Id, r.uploadedByPlayer])).toEqual([
+        [STEAM64_ID, true],
+        [REGISTERED, false],
+      ]);
+      expect(rows()[0]).toEqual({
+        ...event.players[0],
+        demoId: event.demoId,
+        uploadedByPlayer: true,
+        matchKey: event.matchKey,
+        playedAt: new Date(event.playedAt),
+        mapName: 'de_nuke',
+        dataSource: 'faceit',
+      });
+      expect(insertBuilder.orIgnore).toHaveBeenCalled();
+    });
+
+    it('locks registered_players before reading it', async () => {
+      await service.addDemoMatch(event);
+      expect(manager.query).toHaveBeenCalledWith('LOCK TABLE registered_players IN SHARE MODE');
+      expect(manager.query.mock.invocationCallOrder[0]).toBeLessThan(manager.findBy.mock.invocationCallOrder[0]);
+    });
+
+    it('an uploader who has unlinked since is not stored again', async () => {
+      manager.findBy.mockResolvedValue([{ steam64Id: STEAM64_ID, registered: false }]);
+      await expect(service.addDemoMatch(event)).resolves.toBe(0);
+      expect(manager.createQueryBuilder).not.toHaveBeenCalled();
+    });
+  });
+
+  it('registerPlayer: newer wins, values as parameters', async () => {
+    await service.registerPlayer(STEAM64_ID, '2026-12-08T12:00:00.000Z');
+    const [sql, params] = manager.query.mock.calls[0];
+    expect(sql).toMatch(/WHERE registered_players\.changed_at < EXCLUDED\.changed_at/);
+    expect(params).toEqual([STEAM64_ID, true, '2026-12-08T12:00:00.000Z']);
+  });
+
+  it('listDemoMatches: newest first, limited', async () => {
+    await service.listDemoMatches(STEAM64_ID, 20);
+    expect(demoMatches.find).toHaveBeenCalledWith({ where: { steam64Id: STEAM64_ID }, order: { playedAt: 'DESC' }, take: 20 });
+  });
+
+  it('deletePlayer marks the player unregistered and removes all their data in one transaction', async () => {
+    await service.deletePlayer(STEAM64_ID, '2026-12-08T12:00:00.000Z');
+    expect(manager.query.mock.calls[0][1]).toEqual([STEAM64_ID, false, '2026-12-08T12:00:00.000Z']);
 
     expect(dataSource.transaction).toHaveBeenCalledTimes(1);
-    for (const entity of [PlayerMatch, ProfileSnapshot, CompetitiveRank, PlayerProfile]) {
+    for (const entity of [DemoMatch, PlayerMatch, ProfileSnapshot, CompetitiveRank, PlayerProfile]) {
       expect(manager.delete).toHaveBeenCalledWith(entity, { steam64Id: STEAM64_ID });
     }
   });

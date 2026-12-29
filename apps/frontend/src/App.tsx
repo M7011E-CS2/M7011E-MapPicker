@@ -5,6 +5,7 @@ import type { KeycloakProfile } from 'keycloak-js';
 import { meQuery } from './api/users';
 import { Avatar } from './components/Avatar';
 import { ConsentOnboarding } from './components/ConsentOnboarding';
+import { DemosPanel } from './components/DemosPanel';
 import { ProfileCard } from './components/ProfileCard';
 import { SteamIdOnboarding } from './components/SteamIdOnboarding';
 import { UserServiceStatus } from './components/UserServiceStatus'
@@ -114,6 +115,8 @@ function App() {
           {/* TODO(demo): demo-only lookup, replace with the import flow (see LeetifyProfileLookup). */}
           <LeetifyProfileLookup />
         </div>
+        {/* Always set here: onboarding is not done before a Steam64 ID is linked. */}
+        {me.data.steam64Id && <DemosPanel steam64Id={me.data.steam64Id} />}
       </main>
 
       <footer className="border-t border-border px-8 py-6 text-center text-sm text-muted">

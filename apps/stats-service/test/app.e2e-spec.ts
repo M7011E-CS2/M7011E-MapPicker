@@ -11,9 +11,12 @@ import { DataSource } from 'typeorm';
 import { AppModule } from './../src/app.module.js';
 import { configureApp } from './../src/app.setup.js';
 import { MatchesImportedListener } from './../src/events/matches-imported.listener.js';
+import { DemoParsedListener } from './../src/events/demo-parsed.listener.js';
+import { PlayerLinkedListener } from './../src/events/player-linked.listener.js';
 import { ProfileImportedListener } from './../src/events/profile-imported.listener.js';
 import { PlayerUnlinkedListener } from './../src/events/player-unlinked.listener.js';
 import { MessagingModule } from './../src/messaging/messaging.module.js';
+import { demoParsed } from './demo-parsed.fixture.js';
 
 /**
  * Integration test: the whole app against a REAL Postgres 17 (Testcontainers, needs Docker).
@@ -151,7 +154,7 @@ describe('stats-service (e2e, real Postgres)', () => {
   });
 
   beforeEach(async () => {
-    await app.get(DataSource).query('TRUNCATE player_matches, profile_snapshots, player_competitive_ranks, player_profiles');
+    await app.get(DataSource).query('TRUNCATE demo_matches, registered_players, player_matches, profile_snapshots, player_competitive_ranks, player_profiles');
   });
 
   describe('public routes', () => {
@@ -166,6 +169,7 @@ describe('stats-service (e2e, real Postgres)', () => {
           '/players/{steam64Id}/history',
           '/players/{steam64Id}/maps',
           '/players/{steam64Id}/matches',
+          '/players/{steam64Id}/demos',
           '/health',
         ]),
       );
@@ -178,7 +182,7 @@ describe('stats-service (e2e, real Postgres)', () => {
   });
 
   describe('auth (failure tests)', () => {
-    it.each(['', '/history', '/maps', '/matches'])('GET /players/:steam64Id%s → 401 without a token', (suffix) =>
+    it.each(['', '/history', '/maps', '/matches', '/demos'])('GET /players/:steam64Id%s → 401 without a token', (suffix) =>
       request(app.getHttpServer()).get(`/players/${ALICE}${suffix}`).expect(401),
     );
 
@@ -204,7 +208,7 @@ describe('stats-service (e2e, real Postgres)', () => {
       ['wrong prefix', '12345678901234567'],
     ])('400 for %s on every route', async (_, steam64Id) => {
       const auth = `Bearer ${await token()}`;
-      for (const suffix of ['', '/history', '/maps', '/matches']) {
+      for (const suffix of ['', '/history', '/maps', '/matches', '/demos']) {
         const res = await request(app.getHttpServer()).get(`/players/${steam64Id}${suffix}`).set('Authorization', auth).expect(400);
         expect(res.body.message).toEqual([expect.stringContaining('steam64Id')]);
       }
@@ -534,7 +538,7 @@ describe('stats-service (e2e, real Postgres)', () => {
       expect(list.body.map((m: { matchId: string }) => m.matchId)).toEqual(['m1']);
     });
 
-    it.each(['/history', '/maps', '/matches'])('unknown player on %s → 200 []', async (suffix) => {
+    it.each(['/history', '/maps', '/matches', '/demos'])('unknown player on %s → 200 []', async (suffix) => {
       await request(app.getHttpServer())
         .get(`/players/${ALICE}${suffix}`)
         .set('Authorization', `Bearer ${await token()}`)
@@ -563,6 +567,113 @@ describe('stats-service (e2e, real Postgres)', () => {
     expect(bobMaps.body).toEqual([expect.objectContaining({ mapName: 'de_inferno', matches: 1 })]);
   });
 
+  describe('demo matches', () => {
+    const OTHER_DEMO = '1c6f4d2b-8e30-4d9f-8b72-4a5e3c2d1f0b';
+    const at = (time: string) => `2026-12-21T${time}:00.000Z`;
+    const link = (steam64Id: string, time: string) =>
+      app.get(PlayerLinkedListener).handle({ eventId: 'link', occurredAt: at(time), steam64Id });
+    const unlink = (steam64Id: string, time: string) => unlinks.handle({ eventId: 'unlink', occurredAt: at(time), steam64Id });
+    const parsed = (...args: Parameters<typeof demoParsed>) => app.get(DemoParsedListener).handle(demoParsed(...args));
+    const CAROL = '76561198000000003';
+    const demosOf = async (steam64Id: string, query = '') =>
+      (
+        await request(app.getHttpServer())
+          .get(`/players/${steam64Id}/demos${query}`)
+          .set('Authorization', `Bearer ${await token()}`)
+          .expect(200)
+      ).body as { demoId: string; uploadedByPlayer: boolean; mapName: string }[];
+    const storedPlayers = async () =>
+      ((await app.get(DataSource).query('SELECT steam64_id FROM demo_matches ORDER BY steam64_id')) as { steam64_id: string }[]).map((r) => r.steam64_id);
+
+    it('stores the uploader and the linked player, and nobody else', async () => {
+      await link(BOB, '09:00');
+      await parsed(ALICE, [BOB, CAROL]);
+
+      expect(await storedPlayers()).toEqual([ALICE, BOB]);
+      const event = demoParsed(ALICE);
+      const { steam64Id, ...stats } = event.players[0];
+      void steam64Id;
+      const expected = { ...stats, demoId: event.demoId, playedAt: event.playedAt, mapName: 'de_nuke', dataSource: 'faceit' };
+      expect(await demosOf(ALICE)).toEqual([{ ...expected, uploadedByPlayer: true }]);
+      expect(await demosOf(BOB)).toEqual([{ ...expected, uploadedByPlayer: false }]);
+      expect(await demosOf(CAROL)).toEqual([]);
+    });
+
+    it('the same event twice, and the same match from a second upload, add nothing', async () => {
+      await link(BOB, '09:00');
+      await parsed(ALICE, [BOB]);
+      await parsed(ALICE, [BOB]);
+      await parsed(BOB, [ALICE], { demoId: OTHER_DEMO });
+      expect(await storedPlayers()).toEqual([ALICE, BOB]);
+      expect((await demosOf(BOB))[0].uploadedByPlayer).toBe(false);
+    });
+
+    it('a second upload still adds the match for a player who linked in between', async () => {
+      await parsed(ALICE, [BOB]);
+      await link(BOB, '11:00');
+      await parsed(ALICE, [BOB], { demoId: OTHER_DEMO });
+      expect(await demosOf(ALICE)).toHaveLength(1);
+      expect((await demosOf(BOB)).map((m) => m.demoId)).toEqual([OTHER_DEMO]);
+    });
+
+    it("unlink deletes only that player's rows and stops storing them, as teammate and as uploader", async () => {
+      await link(BOB, '09:00');
+      await parsed(ALICE, [BOB]);
+      await unlink(BOB, '10:00');
+      expect(await storedPlayers()).toEqual([ALICE]);
+
+      await parsed(ALICE, [BOB], { demoId: OTHER_DEMO, matchKey: 'b'.repeat(64) });
+      await parsed(BOB, [], { demoId: '2d7a5e3c-9f41-4ea0-9c83-5b6f4d3e2a1c', matchKey: 'c'.repeat(64) });
+      expect(await storedPlayers()).toEqual([ALICE, ALICE]);
+    });
+
+    it('a late player.linked older than the player.unlinked is ignored; a newer one registers again', async () => {
+      await unlink(BOB, '10:00');
+      await link(BOB, '09:00');
+      await parsed(ALICE, [BOB]);
+      expect(await demosOf(BOB)).toEqual([]);
+
+      await link(BOB, '11:00');
+      await parsed(ALICE, [BOB], { demoId: OTHER_DEMO });
+      expect(await demosOf(BOB)).toHaveLength(1);
+    });
+
+    it('an unlink at the same moment as the insert never leaves a row behind', async () => {
+      for (let i = 0; i < 10; i++) {
+        const matchKey = String(i).repeat(64);
+        await Promise.all([parsed(ALICE, [], { matchKey }), unlink(ALICE, '10:00')]);
+        expect(await storedPlayers()).toEqual([]);
+        await app.get(DataSource).query('TRUNCATE registered_players');
+      }
+    });
+
+    it("demo matches don't change the per-map totals or the match list", async () => {
+      await matches.handle(matchesEvent(ALICE, [match('m1', 'de_nuke', 'win')]));
+      const auth = `Bearer ${await token()}`;
+      const read = async (path: string) => (await request(app.getHttpServer()).get(`/players/${ALICE}${path}`).set('Authorization', auth)).body as unknown;
+      const before = [await read('/maps'), await read('/matches')];
+      await parsed(ALICE);
+      expect([await read('/maps'), await read('/matches')]).toEqual(before);
+    });
+
+    it('newest first, with limit; 400 on an invalid limit', async () => {
+      await parsed(ALICE, [], { playedAt: '2026-12-01T10:00:00.000Z', mapName: 'de_ancient' });
+      await parsed(ALICE, [], { demoId: OTHER_DEMO, matchKey: 'b'.repeat(64), playedAt: '2026-12-02T10:00:00.000Z' });
+      expect((await demosOf(ALICE)).map((m) => m.mapName)).toEqual(['de_nuke', 'de_ancient']);
+      expect((await demosOf(ALICE, '?limit=1')).map((m) => m.mapName)).toEqual(['de_nuke']);
+      const auth = `Bearer ${await token()}`;
+      for (const query of ['limit=0', 'limit=101', 'limit=ten', 'unknown=1']) {
+        await request(app.getHttpServer()).get(`/players/${ALICE}/demos?${query}`).set('Authorization', auth).expect(400);
+      }
+    });
+
+    it('invalid demo.parsed → Nack(false), nothing stored', async () => {
+      const result = await parsed(ALICE, [], { matchKey: 'abc' });
+      expect(result).toBeInstanceOf(Nack);
+      expect(await storedPlayers()).toEqual([]);
+    });
+  });
+
   it('migration KeyStatsOnSteam64Id: down() restores user_id, up() again restores steam64_id', async () => {
     const db = app.get(DataSource);
     /** "table.column:type" for every user_id / steam64_id column. */
@@ -577,14 +688,20 @@ describe('stats-service (e2e, real Postgres)', () => {
         return `${c.table_name}.${c.column_name}:${c.data_type}${length}`;
       });
     };
+    const demoColumns = [
+      'demo_matches.steam64_id:character varying(17)',
+      'registered_players.steam64_id:character varying(17)',
+    ];
     const steam64Columns = [
       'player_competitive_ranks.steam64_id:character varying(17)',
       'player_matches.steam64_id:character varying(17)',
       'player_profiles.steam64_id:character varying(17)',
       'profile_snapshots.steam64_id:character varying(17)',
     ];
-    expect(await keyColumns()).toEqual(steam64Columns);
+    expect(await keyColumns()).toEqual([...steam64Columns, ...demoColumns].sort());
 
+    await db.undoLastMigration(); // AddDemoMatches: drops only its own two tables
+    expect(await keyColumns()).toEqual(steam64Columns);
     await db.undoLastMigration();
     expect(await keyColumns()).toEqual([
       'player_competitive_ranks.user_id:uuid',
@@ -594,7 +711,7 @@ describe('stats-service (e2e, real Postgres)', () => {
     ]);
 
     await db.runMigrations();
-    expect(await keyColumns()).toEqual(steam64Columns);
+    expect(await keyColumns()).toEqual([...steam64Columns, ...demoColumns].sort());
     // The app still works on the re-created schema.
     await profiles.handle(profileEvent(ALICE, '2026-12-08T12:00:00.000Z', 0.5));
     await request(app.getHttpServer())

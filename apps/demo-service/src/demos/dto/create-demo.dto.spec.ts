@@ -24,6 +24,21 @@ describe('CreateDemoDto', () => {
     expect(errors[0].property).toBe('size');
   });
 
+  it.each([undefined, '2026-12-20T19:30:00.000Z', '1999-01-01T00:00:00Z'])(
+    'accepts playedAt %s (the service decides whether it is believable)',
+    async (playedAt) => {
+      expect(await errorsFor({ size: 2048, playedAt })).toEqual([]);
+    },
+  );
+
+  it.each([['not a date', 'yesterday'], ['a number', 1_798_000_000_000], ['an impossible date', '2026-02-31T00:00:00Z']])(
+    'rejects playedAt that is %s',
+    async (_, playedAt) => {
+      const errors = await errorsFor({ size: 2048, playedAt });
+      expect(errors.map((e) => e.property)).toEqual(['playedAt']);
+    },
+  );
+
   it('rejects a missing size', async () => {
     const errors = await errorsFor({});
     expect(errors[0].property).toBe('size');

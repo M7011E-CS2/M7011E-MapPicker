@@ -15,9 +15,10 @@ describe('DemosController', () => {
   };
   const controller = new DemosController(service as unknown as DemosService);
 
-  it('create passes the caller and the size', async () => {
-    await expect(controller.create(user, { size: 2048 })).resolves.toBe('created');
-    expect(service.create).toHaveBeenCalledWith(user, 2048);
+  it('create passes the caller, the size and playedAt', async () => {
+    const playedAt = '2026-12-20T19:30:00.000Z';
+    await expect(controller.create(user, { size: 2048, playedAt })).resolves.toBe('created');
+    expect(service.create).toHaveBeenCalledWith(user, 2048, playedAt);
   });
 
   it('list passes the caller and the limit', async () => {

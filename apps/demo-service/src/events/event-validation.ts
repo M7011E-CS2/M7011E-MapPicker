@@ -48,7 +48,11 @@ export function isDemoProcessing(event: unknown): event is DemoProcessingEvent {
   return isObject(event) && isDemoId(event.demoId) && isIsoDate(event.occurredAt);
 }
 
-export function isDemoParsed(event: unknown): event is DemoParsedEvent {
+/**
+ * Only the fields this service uses. The stats are checked by stats-service, so the type says
+ * exactly what was checked here and nothing more.
+ */
+export function isDemoParsed(event: unknown): event is Pick<DemoParsedEvent, 'demoId' | 'steam64Id' | 'jobMs'> {
   return isObject(event) && isDemoId(event.demoId) && isSteam64Id(event.steam64Id) && isJobMs(event.jobMs);
 }
 

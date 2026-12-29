@@ -1,3 +1,4 @@
+import { zstdCompressSync } from 'node:zlib';
 import type { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import { ConflictException, HttpException, NotFoundException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
@@ -30,13 +31,14 @@ function demoRow(overrides: Partial<DemoUpload> = {}): DemoUpload {
     parseStartedAt: null,
     finishedAt: null,
     jobMs: null,
+    playedAt: null,
     ...overrides,
   };
 }
 
 /** What a conditional UPDATE … RETURNING gives back for this demo (BIGINT comes back as a string). */
 function changed(status: DemoUpload['status'], failReason: DemoUpload['failReason'] = null) {
-  return { id: DEMO_ID, steam64Id: STEAM64_ID, sizeBytes: String(100 * MB), status, failReason };
+  return { id: DEMO_ID, steam64Id: STEAM64_ID, sizeBytes: String(100 * MB), status, failReason, playedAt: null as Date | null };
 }
 
 describe('DemosService', () => {
@@ -125,10 +127,40 @@ describe('DemosService', () => {
         steam64Id: STEAM64_ID,
         sizeBytes: 100 * MB,
         status: 'PENDING',
+        playedAt: null,
       });
       expect(storage.getSignedUploadUrl).toHaveBeenCalledWith(`${STEAM64_ID}/${result.demoId}.dem`, 100 * MB);
       // Signed only after the transaction (insert) is done.
       expect(manager.insert.mock.invocationCallOrder[0]).toBeLessThan(storage.getSignedUploadUrl.mock.invocationCallOrder[0]);
+    });
+
+    describe('playedAt', () => {
+      const NOW = Date.parse('2026-12-21T10:00:00.000Z');
+      const MINUTE = 60_000;
+      const DAY = 24 * 60 * MINUTE;
+      beforeEach(() => void vi.useFakeTimers({ now: NOW, toFake: ['Date'] }));
+      afterEach(() => void vi.useRealTimers());
+      const storedFor = async (playedAt?: string) => {
+        await makeService().create(user, 100 * MB, playedAt);
+        return (manager.insert.mock.calls[0][1] as { playedAt: Date | null }).playedAt;
+      };
+
+      it.each([
+        ['exactly 5 minutes ahead', NOW + 5 * MINUTE],
+        ['now', NOW],
+        ['exactly 365 days ago', NOW - 365 * DAY],
+      ])('keeps %s', async (_, time) => {
+        expect(await storedFor(new Date(time).toISOString())).toEqual(new Date(time));
+      });
+
+      it.each([
+        ['more than 5 minutes ahead', new Date(NOW + 5 * MINUTE + 1).toISOString()],
+        ['more than 365 days ago', new Date(NOW - 365 * DAY - 1).toISOString()],
+        ['an unreadable date', '2026-W51'],
+        ['no value', undefined],
+      ])('ignores %s without rejecting the upload', async (_, value) => {
+        expect(await storedFor(value)).toBeNull();
+      });
     });
 
     it('409 when the token has no Steam64 ID, nothing stored', async () => {
@@ -180,7 +212,7 @@ describe('DemosService', () => {
       expect(repo.find).toHaveBeenCalledWith({ where: { steam64Id: STEAM64_ID }, order: { createdAt: 'DESC' }, take: 20 });
       expect(result).toHaveLength(1);
       expect(Object.keys(result[0]).sort()).toEqual(
-        ['createdAt', 'failReason', 'finishedAt', 'id', 'parseStartedAt', 'queuedAt', 'sizeBytes', 'status'].sort(),
+        ['createdAt', 'failReason', 'finishedAt', 'id', 'parseStartedAt', 'playedAt', 'queuedAt', 'sizeBytes', 'status'].sort(),
       );
     });
 
@@ -291,20 +323,51 @@ describe('DemosService', () => {
       const result = await makeService().complete(user, DEMO_ID);
 
       expect(result.status).toBe('QUEUED');
-      expect(storage.readFirstBytes).toHaveBeenCalledWith(KEY, 8);
+      expect(storage.readFirstBytes).toHaveBeenCalledWith(KEY, 256 * 1024);
       expect(repo.query.mock.calls[0][0]).toMatch(/SET status = 'QUEUED'.*WHERE id = \$1 AND status = 'PENDING'/s);
       expect(publishedKeys()).toEqual([Events.DemoUploaded, Events.DemoStatusChanged]);
       expect(amqp.publish).toHaveBeenCalledWith(
         EXCHANGE,
         Events.DemoUploaded,
         expect.objectContaining({ demoId: DEMO_ID, steam64Id: STEAM64_ID, objectKey: KEY, sizeBytes: 100 * MB }),
-        { persistent: true },
+        { persistent: true, timeout: 5000 },
       );
       expect(publishedEvent(Events.DemoStatusChanged)).toEqual(
         expect.objectContaining({ demoId: DEMO_ID, steam64Id: STEAM64_ID, status: 'QUEUED', failReason: null }),
       );
       expect(repo.query.mock.calls[1][0]).toMatch(/SET published_at = now\(\) WHERE id = \$1 AND published_at IS NULL/);
       expect(storage.delete).not.toHaveBeenCalled();
+    });
+
+    it('demo.uploaded carries playedAt when it is known and leaves the field out when it is not', async () => {
+      const playedAt = new Date('2026-12-20T19:30:00.000Z');
+      repo.findOneBy.mockResolvedValue(demoRow());
+      answerQueries([[/SET status = 'QUEUED'/, [[{ ...changed('QUEUED'), playedAt }], 1]]]);
+      await makeService().complete(user, DEMO_ID);
+      expect(publishedEvent(Events.DemoUploaded)).toEqual(expect.objectContaining({ playedAt: playedAt.toISOString() }));
+
+      amqp.publish.mockClear();
+      winUpdates();
+      await makeService().complete(user, DEMO_ID);
+      expect(publishedEvent(Events.DemoUploaded)).not.toHaveProperty('playedAt');
+    });
+
+    it('a Zstandard-compressed demo is accepted too', async () => {
+      repo.findOneBy.mockResolvedValue(demoRow());
+      storage.readFirstBytes.mockResolvedValue(zstdCompressSync(HEADER));
+      winUpdates();
+      await makeService().complete(user, DEMO_ID);
+      expect(publishedKeys()).toContain(Events.DemoUploaded);
+    });
+
+    it('every publish has a timeout, so /complete cannot hang while RabbitMQ is down', async () => {
+      repo.findOneBy.mockResolvedValue(demoRow());
+      winUpdates();
+      await makeService().complete(user, DEMO_ID);
+      expect(amqp.publish.mock.calls.map((call) => call[3])).toEqual([
+        { persistent: true, timeout: 5000 },
+        { persistent: true, timeout: 5000 },
+      ]);
     });
 
     it('wrong size → FAILED/INVALID_FILE without reading the header; file deleted after the update', async () => {

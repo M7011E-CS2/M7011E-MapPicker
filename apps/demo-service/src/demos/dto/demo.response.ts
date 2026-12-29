@@ -21,6 +21,9 @@ export class DemoResponse {
   @ApiProperty({ example: 157_286_400 })
   sizeBytes: number;
 
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'When the match was played, if known' })
+  playedAt: Date | null;
+
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
 

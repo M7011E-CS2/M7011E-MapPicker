@@ -14,7 +14,7 @@ const bigintTransformer: ValueTransformer = {
 const DEMO_STATUSES: DemoStatus[] = ['PENDING', 'QUEUED', 'PROCESSING', 'PARSED', 'FAILED'];
 
 /**
- * Maps to `demo_uploads` (migration CreateDemoUploads). One row per upload: the JOB only,
+ * Maps to `demo_uploads` (migrations CreateDemoUploads and AddPlayedAt). One row per upload: the JOB only,
  * never match stats (those belong to stats-service).
  * There is no object key column: the key is always demoKey(steam64Id, id).
  */
@@ -31,6 +31,10 @@ export class DemoUpload {
   /** The size declared at create time. The signed upload link only accepts exactly this size. */
   @Column({ name: 'size_bytes', type: 'bigint', transformer: bigintTransformer })
   sizeBytes: number;
+
+  /** When the match was played, as the browser reported it. NULL = not sent, or not believable. */
+  @Column({ name: 'played_at', type: 'timestamptz', nullable: true })
+  playedAt: Date | null;
 
   @Column({ type: 'enum', enum: DEMO_STATUSES, enumName: 'demo_status', default: 'PENDING' })
   status: DemoStatus;

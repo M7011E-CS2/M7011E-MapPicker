@@ -7,6 +7,7 @@ export const Events = {
   ImportRequested: 'import.requested',
   ProfileImported: 'profile.imported',
   MatchesImported: 'matches.imported',
+  PlayerLinked: 'player.linked',
   PlayerUnlinked: 'player.unlinked',
   MapWinrateUpdated: 'map_winrate.updated',
   DemoUploaded: 'demo.uploaded',
@@ -26,9 +27,21 @@ export interface UserDeletedEvent extends EventEnvelope {
 }
 
 /**
+ * A user linked this Steam64 ID with consent given, so stats about the player may be stored.
+ * Publisher: user-service. Consumer: stats-service (keeps a list of registered players, to decide
+ * whose stats from a demo it stores).
+ * Pair with player.unlinked: together they say whether a Steam64 ID is registered. They can arrive
+ * out of order, so consumers keep the state with the newest occurredAt.
+ */
+export interface PlayerLinkedEvent extends EventEnvelope {
+  steam64Id: string;   // 17 digits
+}
+
+/**
  * No account is linked to this Steam64 ID any more.
  * Publisher: user-service, sent when the LAST account linked to that steam64Id
  * unlinks or is deleted. Consumer: stats-service (deletes all data for the player).
+ * Pair with player.linked: a publisher must send both, or a player who links again stays unregistered.
  */
 export interface PlayerUnlinkedEvent extends EventEnvelope {
   steam64Id: string;   // 17 digits
@@ -166,6 +179,8 @@ export interface DemoUploadedEvent extends EventEnvelope {
   steam64Id: string;   // 17 digits; the player who uploaded it
   objectKey: string;   // `${steam64Id}/${demoId}.dem` in the demo bucket
   sizeBytes: number;
+  // Added later: optional, so consumers must accept events without it (older publishers).
+  playedAt?: string;   // ISO 8601; when the match was played, from the uploaded file's modification time. Absent: use occurredAt
 }
 
 /**
@@ -177,15 +192,67 @@ export interface DemoProcessingEvent extends EventEnvelope {
 }
 
 /**
+ * One player's stats in one demo. Every number is >= 0 and every field is always present.
+ * "CS2's counter": the game's own scoreboard value; calculated from the events only when the
+ * player is not in the demo at the end (left early).
+ * Warmup never counts. A round is one round_end with a winner.
+ */
+export interface DemoPlayerStats {
+  steam64Id: string;       // 17 digits. Never a name: names are not published
+  outcome: MatchOutcome;   // roundsWon compared with roundsLost
+  roundsWon: number;       // rounds the player played that their team won
+  roundsLost: number;      // rounds the player played that their team lost
+  kills: number;           // CS2's counter; fallback: enemies killed
+  deaths: number;          // CS2's counter; fallback: every death
+  assists: number;         // CS2's counter; fallback: damage and flash assists on enemies
+  headshotKills: number;   // CS2's counter; fallback: enemy kills by headshot
+  totalDamage: number;     // CS2's counter; fallback: health damage to enemies, capped at the health they had left
+  damagePerRound: number;  // totalDamage / (roundsWon + roundsLost), 2 decimals
+  roundsSurvived: number;  // rounds the player was still alive in when the round ended
+  mvps: number;            // CS2's counter; fallback: round_mvp events
+  multi3k: number;         // rounds with exactly 3 kills
+  multi4k: number;         // rounds with exactly 4 kills
+  multi5k: number;         // rounds with 5 kills (ace)
+  ctRoundsWon: number;     // rounds won while playing CT
+  ctRoundsLost: number;    // rounds lost while playing CT
+  tRoundsWon: number;      // rounds won while playing T
+  tRoundsLost: number;     // rounds lost while playing T
+  ctKills: number;         // enemies killed while playing CT (always from the events)
+  tKills: number;          // enemies killed while playing T (always from the events)
+  openingKills: number;    // rounds where the player made the first enemy kill
+  openingDeaths: number;   // rounds where the player was the victim of that first kill
+  tradeKills: number;      // kills of an enemy who killed a teammate at most 5 seconds earlier
+  kastRounds: number;      // rounds with a kill, an assist, survival, or a death traded within 5 seconds
+  utilityDamage: number;   // CS2's counter; fallback: grenade and fire damage to enemies, capped like totalDamage
+  flashAssists: number;    // enemy deaths where the player got the assist for flashing the victim
+  enemiesFlashed: number;  // CS2's counter; fallback: enemies blinded by the player's flashbangs
+  clutchesWon: number;     // rounds won after being the last one alive on the team against 1 or more enemies
+}
+
+/**
  * The demo was parsed.
- * Publisher: demo-parser-service. Consumers: demo-service (status), stats-service (stats, later).
- * Stats fields will be added later as optional fields (rule 3: no breaking change).
+ * Publisher: demo-parser-service. Consumers: demo-service (status), stats-service (stats).
+ * The stats fields (matchKey and below) are required although they were added after jobMs: nothing
+ * deployed published or consumed this event before them, so it was not a breaking change (rule 3).
  */
 export interface DemoParsedEvent extends EventEnvelope {
   demoId: string;
-  steam64Id: string;   // 17 digits
+  steam64Id: string;   // 17 digits; the uploader
   jobMs: number;       // measured by the parser: from the start of the download to publishing
+  matchKey: string;    // 64 hex characters; the same match gives the same key, whoever uploaded or recorded it
+  playedAt: string;    // ISO 8601; demo.uploaded's playedAt, or its occurredAt when that is absent
+  mapName: string;     // e.g. "de_inferno"
+  dataSource: DemoDataSource;
+  /**
+   * Every player who played at least one round: 1 to 10 entries, unique Steam64 IDs, the uploader
+   * always included. Most of them never agreed to anything: consumers must only store players they
+   * know are registered (plus the uploader), and never log the others.
+   */
+  players: DemoPlayerStats[];
 }
+
+/** Where the match was played, from the server name in the demo. */
+export type DemoDataSource = 'matchmaking' | 'faceit' | 'other';
 
 /** The parser gave up on this demo. Publisher: demo-parser-service. Consumer: demo-service. */
 export interface DemoFailedEvent extends EventEnvelope {
