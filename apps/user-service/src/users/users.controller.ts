@@ -7,6 +7,7 @@ import {
   HttpCode,
   HttpStatus,
   NotFoundException,
+  Post,
   Put,
   UploadedFile,
   UseInterceptors,
@@ -23,7 +24,9 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiPayloadTooLargeResponse,
+  ApiServiceUnavailableResponse,
   ApiTags,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
@@ -103,7 +106,26 @@ export class UsersController {
     return { creationDate: profile.createdAt };
   }
 
+  // Post endpoints
+
+  /** Starts a new import of the caller's Leetify data. It runs in the background (leetify-service). */
+  @Post('me/import')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: "Request an import of the caller's Leetify data" })
+  @ApiNoContentResponse({ description: 'The import is requested' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid token' })
+  @ApiNotFoundResponse({ description: 'The caller has no user profile yet (call GET /users/me first)' })
+  @ApiConflictResponse({ description: 'Consent not given, or no Steam64 ID linked' })
+  @ApiTooManyRequestsResponse({ description: 'An import was requested less than a minute ago' })
+  async requestMyImport(@CurrentUser() user: AuthUser): Promise<void> {
+    if (!(await this.usersService.requestImport(user.userId))) {
+      throw new NotFoundException('User not found');
+    }
+  }
+
   // Put endpoints
+
+  /** Gives or withdraws consent. Withdrawing also deletes the Steam64 ID, picture and all stats. */
   @Put('me/consent')
   @ApiOperation({ summary: "Update the caller's consent status" })
   @ApiOkResponse({ type: ProfileResponse })
@@ -187,6 +209,20 @@ export class UsersController {
     if (!(await this.usersService.removeAvatar(user.userId))) {
       throw new NotFoundException('User not found');
     }
+  }
+
+  /**
+   * Deletes the caller's MapPick data. Their login stays in Keycloak until they delete it there.
+   * Note: the next GET /users/me with a valid token creates a new, empty profile.
+   */
+  @Delete('me')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: "Delete the caller's account data" })
+  @ApiNoContentResponse({ description: 'The data is deleted (or there was none)' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid token' })
+  @ApiServiceUnavailableResponse({ description: 'The profile picture could not be deleted; nothing was changed' })
+  async deleteMyAccount(@CurrentUser() user: AuthUser): Promise<void> {
+    await this.usersService.deleteAccount(user.userId);
   }
 
   //Helper methods

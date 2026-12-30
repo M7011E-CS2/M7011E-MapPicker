@@ -1,8 +1,9 @@
-import { ConflictException, UnsupportedMediaTypeException } from '@nestjs/common';
+import { ConflictException, ServiceUnavailableException, UnsupportedMediaTypeException } from '@nestjs/common';
 import { QueryFailedError, type Repository } from 'typeorm';
+import type { OutboxService } from '../outbox/outbox.service.js';
 import type { StorageService } from '../storage/storage.service.js';
 import { processAvatarImage } from './avatar-image.js';
-import type { User } from './user.entity.js';
+import { User } from './user.entity.js';
 import { UsersService } from './users.service.js';
 
 // The real sharp processing is tested in avatar-image.spec.ts; here we only test the flow.
@@ -20,7 +21,19 @@ describe('UsersService', () => {
     orIgnore: vi.fn(),
     execute: vi.fn(),
   };
+  // The import rate limit: createQueryBuilder().where().andWhere().andWhere().getExists()
+  const recentImport = { where: vi.fn(), andWhere: vi.fn(), getExists: vi.fn() };
+  /** The transaction's manager: every change and every event must go through it. */
+  const manager = {
+    findOne: vi.fn(), // SELECT … FOR UPDATE
+    findOneBy: vi.fn(),
+    update: vi.fn(),
+    delete: vi.fn(),
+    createQueryBuilder: vi.fn(() => recentImport),
+  };
+  const outbox = { add: vi.fn() };
   const repository = {
+    manager: { transaction: vi.fn((work: (m: typeof manager) => Promise<unknown>) => work(manager)) },
     findOne: vi.fn(),
     findOneBy: vi.fn(),
     findOneByOrFail: vi.fn(),
@@ -31,10 +44,17 @@ describe('UsersService', () => {
   const service = new UsersService(
     repository as unknown as Repository<User>,
     storage as unknown as StorageService,
+    outbox as unknown as OutboxService,
   );
 
   beforeEach(() => {
     vi.clearAllMocks();
+    for (const mock of [manager.findOne, manager.findOneBy, manager.update, manager.delete, outbox.add, storage.delete]) {
+      mock.mockReset();
+    }
+    recentImport.where.mockReturnValue(recentImport);
+    recentImport.andWhere.mockReturnValue(recentImport);
+    recentImport.getExists.mockResolvedValue(false);
     insertChain.insert.mockReturnValue(insertChain);
     insertChain.into.mockReturnValue(insertChain);
     insertChain.values.mockReturnValue(insertChain);
@@ -100,68 +120,225 @@ describe('UsersService', () => {
     });
   });
 
+  const OLD_ID = '76561198000000001';
+  const NEW_ID = '76561198000000002';
+  const row = (fields: Partial<User> = {}) =>
+    ({ id: 'user-1', consentGiven: true, steam64Id: OLD_ID, avatarKey: null, ...fields }) as User;
+  /** The events added to the outbox, in order. Fails if one was not added with the transaction's manager. */
+  const events = () =>
+    outbox.add.mock.calls.map(([usedManager, routingKey, payload]) => {
+      expect(usedManager).toBe(manager);
+      return [routingKey, payload];
+    });
+
   describe('updateConsent', () => {
-    it('updates only the consent column and returns the updated row', async () => {
-      const updated = { id: 'user-1', consentGiven: true } as User;
-      repository.update.mockResolvedValue({ affected: 1 });
-      repository.findOneBy.mockResolvedValue(updated);
+    it('give: sets only the flag, no events', async () => {
+      const updated = row({ steam64Id: null });
+      manager.findOne.mockResolvedValue(row({ consentGiven: false, steam64Id: null }));
+      manager.findOneBy.mockResolvedValue(updated);
 
       await expect(service.updateConsent('user-1', true)).resolves.toBe(updated);
-      expect(repository.update).toHaveBeenCalledWith({ id: 'user-1' }, { consentGiven: true });
+      expect(manager.findOne).toHaveBeenCalledWith(User, { where: { id: 'user-1' }, lock: { mode: 'pessimistic_write' } });
+      expect(manager.update).toHaveBeenCalledExactlyOnceWith(User, { id: 'user-1' }, { consentGiven: true });
+      expect(events()).toEqual([]);
+    });
+
+    it('withdraw: clears the Steam64 ID and picture, sends player.unlinked, then deletes the file', async () => {
+      const updated = row({ consentGiven: false, steam64Id: null });
+      manager.findOne.mockResolvedValue(row({ avatarKey: 'avatars/user-1/a.webp' }));
+      manager.findOneBy.mockResolvedValue(updated);
+
+      await expect(service.updateConsent('user-1', false)).resolves.toBe(updated);
+      expect(manager.update).toHaveBeenCalledExactlyOnceWith(
+        User,
+        { id: 'user-1' },
+        { consentGiven: false, steam64Id: null, avatarKey: null },
+      );
+      expect(events()).toEqual([['player.unlinked', { steam64Id: OLD_ID }]]);
+      expect(storage.delete).toHaveBeenCalledExactlyOnceWith('avatars/user-1/a.webp');
+    });
+
+    it('withdraw without a linked Steam64 ID → no event', async () => {
+      manager.findOne.mockResolvedValue(row({ steam64Id: null }));
+      await service.updateConsent('user-1', false);
+      expect(events()).toEqual([]);
+    });
+
+    it('withdraw: the transaction fails → the file is kept', async () => {
+      manager.findOne.mockResolvedValue(row({ avatarKey: 'avatars/user-1/a.webp' }));
+      outbox.add.mockRejectedValue(new Error('connection lost'));
+
+      await expect(service.updateConsent('user-1', false)).rejects.toThrow('connection lost');
+      expect(storage.delete).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])('already %s → no change, no events', async (consentGiven) => {
+      const current = row({ consentGiven });
+      manager.findOne.mockResolvedValue(current);
+
+      await expect(service.updateConsent('user-1', consentGiven)).resolves.toBe(current);
+      expect(manager.update).not.toHaveBeenCalled();
+      expect(events()).toEqual([]);
     });
 
     it('returns null when the user has no row', async () => {
-      repository.update.mockResolvedValue({ affected: 0 });
+      manager.findOne.mockResolvedValue(null);
 
       await expect(service.updateConsent('missing', true)).resolves.toBeNull();
-      expect(repository.findOneBy).not.toHaveBeenCalled();
+      expect(manager.update).not.toHaveBeenCalled();
     });
   });
 
   describe('updateSteam64Id', () => {
-    const steam64Id = '76561198000000000';
+    it('first link: player.linked and import.requested', async () => {
+      const updated = row({ steam64Id: NEW_ID });
+      manager.findOne.mockResolvedValue(row({ steam64Id: null }));
+      manager.findOneBy.mockResolvedValue(updated);
 
-    it('links the ID for a user who has consented', async () => {
-      const updated = { id: 'user-1', consentGiven: true, steam64Id } as User;
-      repository.findOneBy
-        .mockResolvedValueOnce({ id: 'user-1', consentGiven: true, steam64Id: null } as User)
-        .mockResolvedValueOnce(updated);
-      repository.update.mockResolvedValue({ affected: 1 });
+      await expect(service.updateSteam64Id('user-1', NEW_ID)).resolves.toBe(updated);
+      expect(manager.update).toHaveBeenCalledWith(User, { id: 'user-1' }, { steam64Id: NEW_ID });
+      expect(events()).toEqual([
+        ['player.linked', { steam64Id: NEW_ID }],
+        ['import.requested', { userId: 'user-1', steam64Id: NEW_ID }],
+      ]);
+    });
 
-      await expect(service.updateSteam64Id('user-1', steam64Id)).resolves.toBe(updated);
-      expect(repository.update).toHaveBeenCalledWith({ id: 'user-1', consentGiven: true }, { steam64Id });
+    it('another ID: the old one is unlinked first', async () => {
+      manager.findOne.mockResolvedValue(row());
+
+      await service.updateSteam64Id('user-1', NEW_ID);
+      expect(events()).toEqual([
+        ['player.unlinked', { steam64Id: OLD_ID }],
+        ['player.linked', { steam64Id: NEW_ID }],
+        ['import.requested', { userId: 'user-1', steam64Id: NEW_ID }],
+      ]);
+    });
+
+    it('the same ID → no change, no events', async () => {
+      const current = row();
+      manager.findOne.mockResolvedValue(current);
+
+      await expect(service.updateSteam64Id('user-1', OLD_ID)).resolves.toBe(current);
+      expect(manager.update).not.toHaveBeenCalled();
+      expect(events()).toEqual([]);
     });
 
     it('returns null when the user has no row', async () => {
-      repository.findOneBy.mockResolvedValue(null);
+      manager.findOne.mockResolvedValue(null);
 
-      await expect(service.updateSteam64Id('missing', steam64Id)).resolves.toBeNull();
-      expect(repository.update).not.toHaveBeenCalled();
+      await expect(service.updateSteam64Id('missing', NEW_ID)).resolves.toBeNull();
+      expect(manager.update).not.toHaveBeenCalled();
     });
 
     it('throws 409 when consent has not been given', async () => {
-      repository.findOneBy.mockResolvedValue({ id: 'user-1', consentGiven: false } as User);
+      manager.findOne.mockResolvedValue(row({ consentGiven: false, steam64Id: null }));
 
-      await expect(service.updateSteam64Id('user-1', steam64Id)).rejects.toThrow(ConflictException);
-      expect(repository.update).not.toHaveBeenCalled();
+      await expect(service.updateSteam64Id('user-1', NEW_ID)).rejects.toThrow(ConflictException);
+      expect(manager.update).not.toHaveBeenCalled();
     });
 
-    it('throws 409 when another user already linked the ID', async () => {
-      repository.findOneBy.mockResolvedValue({ id: 'user-1', consentGiven: true } as User);
-      repository.update.mockRejectedValue(
+    it('throws 409 when another user already linked the ID, without events', async () => {
+      manager.findOne.mockResolvedValue(row());
+      manager.update.mockRejectedValue(
         new QueryFailedError('UPDATE', [], Object.assign(new Error('duplicate key'), { code: '23505' })),
       );
 
-      await expect(service.updateSteam64Id('user-1', steam64Id)).rejects.toThrow(
+      await expect(service.updateSteam64Id('user-1', NEW_ID)).rejects.toThrow(
         'This Steam64 ID is already linked to another account',
       );
+      expect(events()).toEqual([]);
     });
 
     it('rethrows other database errors', async () => {
-      repository.findOneBy.mockResolvedValue({ id: 'user-1', consentGiven: true } as User);
-      repository.update.mockRejectedValue(new Error('connection lost'));
+      manager.findOne.mockResolvedValue(row());
+      manager.update.mockRejectedValue(new Error('connection lost'));
 
-      await expect(service.updateSteam64Id('user-1', steam64Id)).rejects.toThrow('connection lost');
+      await expect(service.updateSteam64Id('user-1', NEW_ID)).rejects.toThrow('connection lost');
+    });
+  });
+
+  describe('requestImport', () => {
+    it('sends import.requested', async () => {
+      manager.findOne.mockResolvedValue(row());
+
+      await expect(service.requestImport('user-1')).resolves.toBe(true);
+      expect(events()).toEqual([['import.requested', { userId: 'user-1', steam64Id: OLD_ID }]]);
+    });
+
+    it.each([
+      ['consent not given', { consentGiven: false, steam64Id: null }],
+      ['no linked Steam64 ID', { steam64Id: null }],
+    ])('%s → 409', async (_, fields) => {
+      manager.findOne.mockResolvedValue(row(fields));
+      await expect(service.requestImport('user-1')).rejects.toThrow(ConflictException);
+      expect(events()).toEqual([]);
+    });
+
+    it('requested less than a minute ago → 429', async () => {
+      manager.findOne.mockResolvedValue(row());
+      recentImport.getExists.mockResolvedValue(true);
+
+      await expect(service.requestImport('user-1')).rejects.toMatchObject({ status: 429 });
+      expect(events()).toEqual([]);
+    });
+
+    it('returns false when the user has no row', async () => {
+      manager.findOne.mockResolvedValue(null);
+      await expect(service.requestImport('missing')).resolves.toBe(false);
+    });
+  });
+
+  describe('deleteAccount', () => {
+    /** The row as read before the transaction, and as locked inside it. */
+    function stored(before: User | null, locked: User | null = before) {
+      repository.findOneBy.mockResolvedValue(before);
+      manager.findOne.mockResolvedValue(locked);
+    }
+
+    it('deletes the picture first, then the row, and sends both events', async () => {
+      stored(row({ avatarKey: 'avatars/user-1/a.webp' }));
+
+      await service.deleteAccount('user-1');
+      expect(storage.delete).toHaveBeenCalledExactlyOnceWith('avatars/user-1/a.webp');
+      expect(manager.delete).toHaveBeenCalledWith(User, { id: 'user-1' });
+      expect(storage.delete.mock.invocationCallOrder[0]).toBeLessThan(manager.delete.mock.invocationCallOrder[0]);
+      expect(events()).toEqual([
+        ['player.unlinked', { steam64Id: OLD_ID }],
+        ['user.deleted', { userId: 'user-1' }],
+      ]);
+    });
+
+    it('no linked Steam64 ID → only user.deleted', async () => {
+      stored(row({ steam64Id: null }));
+      await service.deleteAccount('user-1');
+      expect(events()).toEqual([['user.deleted', { userId: 'user-1' }]]);
+    });
+
+    it('the picture cannot be deleted → 503, nothing changed', async () => {
+      stored(row({ avatarKey: 'avatars/user-1/a.webp' }));
+      storage.delete.mockRejectedValue(new Error('storage down'));
+
+      await expect(service.deleteAccount('user-1')).rejects.toThrow(ServiceUnavailableException);
+      expect(repository.manager.transaction).not.toHaveBeenCalled();
+    });
+
+    it('no row → done, no events', async () => {
+      stored(null);
+      await expect(service.deleteAccount('missing')).resolves.toBeUndefined();
+      expect(repository.manager.transaction).not.toHaveBeenCalled();
+    });
+
+    it('a parallel DELETE was faster → no second set of events', async () => {
+      stored(row(), null);
+      await service.deleteAccount('user-1');
+      expect(manager.delete).not.toHaveBeenCalled();
+      expect(events()).toEqual([]);
+    });
+
+    it('a picture uploaded in the meantime is deleted too', async () => {
+      stored(row({ avatarKey: 'avatars/user-1/a.webp' }), row({ avatarKey: 'avatars/user-1/b.webp' }));
+      await service.deleteAccount('user-1');
+      expect(storage.delete.mock.calls).toEqual([['avatars/user-1/a.webp'], ['avatars/user-1/b.webp']]);
     });
   });
 

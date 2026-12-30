@@ -85,6 +85,10 @@ curl http://localhost:3000/health          # -> {"status":"ok"}
 > Running two services at once? Give them different ports:
 > `PORT=3001 pnpm --filter group-service start:dev`
 
+`docker compose -f local/docker-compose.yml up -d` starts the local infrastructure. Its one-shot service
+`keycloak-init` lets users delete their own login (required action "Delete Account" and the default role
+`delete-account`). The live realm is not touched by it: there, both are configured by hand.
+
 ### Test
 
 ```bash

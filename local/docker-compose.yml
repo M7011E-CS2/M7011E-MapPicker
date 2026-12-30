@@ -55,6 +55,32 @@ services:
     volumes:
       - ./keycloak:/opt/keycloak/data/import:ro
 
+  # One-shot: lets users delete their own login ("Delete account" in the frontend), then exits.
+  # Keycloak keeps nothing locally (see above), so this runs on every `up`; repeating it is safe.
+  # 1. Enables the required action "Delete Account".
+  # 2. Adds the role it needs to the realm's default role, which everyone who signs up gets.
+  #    Users imported from mappick-realm.json (testuser) have no default role, so they don't.
+  # Not in mappick-realm.json: a realm file that lists required actions replaces all the default ones.
+  keycloak-init:
+    image: quay.io/keycloak/keycloak:26.8.2
+    depends_on:
+      - keycloak
+    # Tries to log in up to 30 times, 2 s apart, because Keycloak needs a while to start.
+    # Each shell command stays on ONE line (see rustfs-init).
+    entrypoint: >
+      sh -ec "
+      kcadm=/opt/keycloak/bin/kcadm.sh;
+      tries=0;
+      until $$kcadm config credentials --server http://keycloak:8080 --realm master --user admin --password admin; do
+      tries=$$((tries + 1));
+      if [ $$tries -ge 30 ]; then echo 'Keycloak did not start in time'; exit 1; fi;
+      sleep 2;
+      done;
+      $$kcadm update authentication/required-actions/delete_account -r mappick -s enabled=true;
+      $$kcadm add-roles -r mappick --rname default-roles-mappick --cclientid account --rolename delete-account;
+      echo 'Users can delete their own login'
+      "
+
   # S3-compatible object storage: profile pictures (user-service) and CS2 demos (demo-service).
   rustfs:
     image: rustfs/rustfs:latest

@@ -1,12 +1,35 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import {
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { QueryFailedError, Repository } from 'typeorm';
+import { Events } from 'contracts';
+import { type EntityManager, QueryFailedError, Repository } from 'typeorm';
+import { OutboxEvent } from '../outbox/outbox-event.entity.js';
+import { OutboxService } from '../outbox/outbox.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { AVATAR_CONTENT_TYPE, processAvatarImage } from './avatar-image.js';
 import type { OnboardingStep } from './dto/profile.response.js';
 import { User } from './user.entity.js';
 
+/** A user can request an import at most once in this many seconds. */
+const IMPORT_COOLDOWN_SECONDS = 60;
+
+/**
+ * Profile, consent, Steam64 ID and account deletion.
+ *
+ * Every change that other services must know about runs in ONE transaction that
+ *   1. locks the user's row (lockUser), so parallel requests for the same user wait for each other
+ *      and never act on an old state,
+ *   2. changes the row,
+ *   3. adds the events to the outbox.
+ * Either all of it is saved or nothing is.
+ */
 @Injectable()
 export class UsersService {
   private readonly logger = new Logger(UsersService.name);
@@ -14,6 +37,7 @@ export class UsersService {
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly storage: StorageService,
+    private readonly outbox: OutboxService,
   ) {}
 
   async findById(userId: string): Promise<User | null> {
@@ -52,21 +76,42 @@ export class UsersService {
   }
 
   /**
-   * Sets the user's consent. Returns the updated row, or null if the user has no row.
+   * Gives or withdraws consent. Returns the updated row, or null if the user has no row.
    *
-   * Uses a single UPDATE instead of "load, change, save()": save() inserts the row if it
-   * is gone, so a request racing an account deletion would bring the user back.
+   * Giving consent only sets the flag: there is no Steam64 ID yet, so nothing to tell anyone.
+   * Withdrawing also removes the personal data we hold (Steam64 ID and picture), and player.unlinked
+   * makes the other services delete theirs. Withdrawing twice changes nothing.
    */
   async updateConsent(userId: string, consentGiven: boolean): Promise<User | null> {
-    const result = await this.users.update({ id: userId }, { consentGiven });
-    if (result.affected === 0) {
-      return null;
+    let oldAvatarKey: string | null = null;
+
+    const updated = await this.users.manager.transaction(async (manager) => {
+      const user = await this.lockUser(manager, userId);
+      if (!user || user.consentGiven === consentGiven) {
+        return user;
+      }
+      if (consentGiven) {
+        await manager.update(User, { id: userId }, { consentGiven: true });
+      } else {
+        await manager.update(User, { id: userId }, { consentGiven: false, steam64Id: null, avatarKey: null });
+        if (user.steam64Id) {
+          await this.outbox.add(manager, Events.PlayerUnlinked, { steam64Id: user.steam64Id });
+        }
+        oldAvatarKey = user.avatarKey;
+      }
+      return manager.findOneBy(User, { id: userId });
+    });
+
+    // After the commit: if the transaction had failed, the user would still need the file.
+    if (oldAvatarKey) {
+      await this.deleteFileQuietly(oldAvatarKey);
     }
-    return this.users.findOneBy({ id: userId });
+    return updated;
   }
 
   /**
-   * Links a Steam64 ID to the user. Returns the updated row, or null if the user has no row.
+   * Links a Steam64 ID to the user, or replaces the linked one, and starts an import for it.
+   * Returns the updated row, or null if the user has no row. The same ID again changes nothing.
    *
    * 409 if the user has not given consent yet: the Steam64 ID is personal data, and the
    * backend enforces the onboarding order instead of trusting the frontend.
@@ -74,28 +119,108 @@ export class UsersService {
    * (Postgres error 23505). No lookup first, so two concurrent requests can't both pass.
    */
   async updateSteam64Id(userId: string, steam64Id: string): Promise<User | null> {
-    const user = await this.users.findOneBy({ id: userId });
-    if (!user) {
-      return null;
-    }
-    if (!user.consentGiven) {
-      throw new ConflictException('Consent must be given before linking a Steam64 ID');
-    }
-
     try {
-      // Only for a user who has consented (checked again in the WHERE, in case consent
-      // was withdrawn between the read above and this write).
-      const result = await this.users.update({ id: userId, consentGiven: true }, { steam64Id });
-      if (result.affected === 0) {
-        throw new ConflictException('Consent must be given before linking a Steam64 ID');
-      }
+      return await this.users.manager.transaction(async (manager) => {
+        const user = await this.lockUser(manager, userId);
+        if (!user) {
+          return null;
+        }
+        if (!user.consentGiven) {
+          throw new ConflictException('Consent must be given before linking a Steam64 ID');
+        }
+        if (user.steam64Id === steam64Id) {
+          return user;
+        }
+
+        await manager.update(User, { id: userId }, { steam64Id });
+        // steam64_id is unique, so nobody else has the old ID: its data can be deleted.
+        if (user.steam64Id) {
+          await this.outbox.add(manager, Events.PlayerUnlinked, { steam64Id: user.steam64Id });
+        }
+        await this.outbox.add(manager, Events.PlayerLinked, { steam64Id });
+        await this.outbox.add(manager, Events.ImportRequested, { userId, steam64Id });
+        return manager.findOneBy(User, { id: userId });
+      });
     } catch (error) {
+      // Caught outside the transaction: after an error Postgres only accepts a rollback.
       if (isUniqueViolation(error)) {
         throw new ConflictException('This Steam64 ID is already linked to another account');
       }
       throw error;
     }
-    return this.users.findOneBy({ id: userId });
+  }
+
+  /**
+   * Asks leetify-service to import the user's matches again. Returns false if the user has no row.
+   *
+   * 409 without consent or a linked Steam64 ID. 429 if an import was requested less than a minute
+   * ago, also when that one came from linking the ID. The outbox already stores every request, so it
+   * is the rate limiter too; the row lock makes two simultaneous clicks count one after the other.
+   */
+  async requestImport(userId: string): Promise<boolean> {
+    return this.users.manager.transaction(async (manager) => {
+      const user = await this.lockUser(manager, userId);
+      if (!user) {
+        return false;
+      }
+      if (!user.consentGiven || !user.steam64Id) {
+        throw new ConflictException('Give consent and link a Steam64 ID before importing');
+      }
+
+      const requestedRecently = await manager
+        .createQueryBuilder(OutboxEvent, 'event')
+        .where('event.routingKey = :routingKey', { routingKey: Events.ImportRequested })
+        .andWhere(`event.payload->>'userId' = :userId`, { userId })
+        .andWhere('event.createdAt > now() - make_interval(secs => :seconds)', { seconds: IMPORT_COOLDOWN_SECONDS })
+        .getExists();
+      if (requestedRecently) {
+        throw new HttpException('An import was requested less than a minute ago', HttpStatus.TOO_MANY_REQUESTS);
+      }
+
+      await this.outbox.add(manager, Events.ImportRequested, { userId, steam64Id: user.steam64Id });
+      return true;
+    });
+  }
+
+  /**
+   * Deletes everything MapPick stores about the user (GDPR). The login itself stays in Keycloak:
+   * the user deletes it there, so this service needs no Keycloak admin rights.
+   * Deleting an account that is already gone is fine (idempotent) and sends no events.
+   *
+   * The picture goes first: once the row is gone, nothing remembers the file's key and it would
+   * stay in storage forever. 503 if that fails: nothing has changed and the user can try again.
+   */
+  async deleteAccount(userId: string): Promise<void> {
+    const user = await this.users.findOneBy({ id: userId });
+    if (!user) {
+      return;
+    }
+    if (user.avatarKey) {
+      try {
+        await this.storage.delete(user.avatarKey);
+      } catch (error) {
+        this.logger.warn(`Account not deleted, storage failed: ${(error as Error).message}`);
+        throw new ServiceUnavailableException('Could not delete the profile picture, try again later');
+      }
+    }
+
+    const lastAvatarKey = await this.users.manager.transaction(async (manager) => {
+      const current = await this.lockUser(manager, userId);
+      if (!current) {
+        return null; // a second DELETE was faster and sent the events
+      }
+      await manager.delete(User, { id: userId });
+      if (current.steam64Id) {
+        await this.outbox.add(manager, Events.PlayerUnlinked, { steam64Id: current.steam64Id });
+      }
+      await this.outbox.add(manager, Events.UserDeleted, { userId });
+      return current.avatarKey;
+    });
+
+    // Only if a new picture was uploaded between the two steps above.
+    if (lastAvatarKey && lastAvatarKey !== user.avatarKey) {
+      await this.deleteFileQuietly(lastAvatarKey);
+    }
   }
 
   /**
@@ -165,6 +290,11 @@ export class UsersService {
    */
   async getAvatarUrl(user: User): Promise<string | null> {
     return user.avatarKey ? this.storage.getSignedReadUrl(user.avatarKey) : null;
+  }
+
+  /** SELECT … FOR UPDATE: other transactions that want this user's row wait until `manager`'s ends. */
+  private async lockUser(manager: EntityManager, userId: string): Promise<User | null> {
+    return manager.findOne(User, { where: { id: userId }, lock: { mode: 'pessimistic_write' } });
   }
 
   /** Deletes a stored file; logs instead of failing, because a leftover file is harmless. */
