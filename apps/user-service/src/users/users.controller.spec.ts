@@ -9,6 +9,8 @@ describe('UsersController', () => {
     findById: vi.fn(),
     findOrCreate: vi.fn(),
     onboardingStep: vi.fn(),
+    requestImport: vi.fn(),
+    deleteAccount: vi.fn(),
     updateConsent: vi.fn(),
     updateSteam64Id: vi.fn(),
     setAvatar: vi.fn(),
@@ -63,6 +65,28 @@ describe('UsersController', () => {
       usersService.removeAvatar.mockResolvedValue(false);
 
       await expect(controller.removeMyAvatar(caller)).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('DELETE /users/me', () => {
+    it("deletes the caller's own account", async () => {
+      await expect(controller.deleteMyAccount(caller)).resolves.toBeUndefined();
+      expect(usersService.deleteAccount).toHaveBeenCalledWith('user-1');
+    });
+  });
+
+  describe('POST /users/me/import', () => {
+    it('requests an import for the caller', async () => {
+      usersService.requestImport.mockResolvedValue(true);
+
+      await expect(controller.requestMyImport(caller)).resolves.toBeUndefined();
+      expect(usersService.requestImport).toHaveBeenCalledWith('user-1');
+    });
+
+    it('throws 404 when the caller has no user row', async () => {
+      usersService.requestImport.mockResolvedValue(false);
+
+      await expect(controller.requestMyImport(caller)).rejects.toThrow(NotFoundException);
     });
   });
 

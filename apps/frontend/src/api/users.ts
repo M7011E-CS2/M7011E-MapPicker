@@ -39,6 +39,24 @@ export function steamIdErrorMessage(error: unknown): string {
   return 'Could not save your Steam64 ID. Try again in a moment.'
 }
 
+/** Turns an error from POST /users/me/import into a sentence for the user. */
+export function importErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 409) return 'Link a Steam64 ID before importing.'
+    if (error.status === 429) return 'An import was just requested. Wait a minute before trying again.'
+    if (error.status === 503) return 'Importing is unavailable right now. Try again in a moment.'
+  }
+  return 'Could not start the import. Try again in a moment.'
+}
+
+/** Turns an error from DELETE /users/me into a sentence for the user. */
+export function deleteAccountErrorMessage(error: unknown): string {
+  if (error instanceof ApiError && error.status === 503) {
+    return 'Your picture could not be deleted, so nothing was changed. Try again in a moment.'
+  }
+  return 'Could not delete your account. Try again in a moment.'
+}
+
 // Query keys are defined once so components and cache invalidation always match.
 export const userKeys = {
   all: ['users'] as const,
@@ -61,6 +79,24 @@ export function setConsent(consentGiven: boolean): Promise<Me> {
     method: 'PUT',
     body: JSON.stringify({ consentGiven }),
   })
+}
+
+/** Also deletes the Steam64 ID, the picture and all stats. The user can give consent again later. */
+export function withdrawConsent(): Promise<Me> {
+  return setConsent(false)
+}
+
+/**
+ * Deletes everything MapPick stores about the user, not their Keycloak login.
+ * Don't call getMe() afterwards: it would create the user again.
+ */
+export function deleteAccount(): Promise<void> {
+  return apiFetch<void>('/users/me', { method: 'DELETE' })
+}
+
+/** Starts a new Leetify import in the background; the stats appear when it is done. */
+export function requestImport(): Promise<void> {
+  return apiFetch<void>('/users/me/import', { method: 'POST' })
 }
 
 export function setSteam64Id(steam64Id: string): Promise<Me> {

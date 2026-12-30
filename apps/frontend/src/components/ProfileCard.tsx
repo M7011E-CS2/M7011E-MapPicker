@@ -4,20 +4,28 @@ import { ApiError } from '../api/client'
 import {
   AVATAR_MAX_BYTES,
   AVATAR_TYPES,
+  deleteAccount,
+  deleteAccountErrorMessage,
+  importErrorMessage,
   removeAvatar,
+  requestImport,
   setSteam64Id,
   STEAM64_ID_PATTERN,
   steamIdErrorMessage,
   uploadAvatar,
   userKeys,
+  withdrawConsent,
   type Me,
 } from '../api/users'
+import keycloak from '../keycloak'
 import { Avatar } from './Avatar'
 
 const buttonPrimary =
   'rounded-lg bg-accent px-4 py-2 font-semibold text-white transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50'
 const buttonSecondary =
   'rounded-lg border border-border px-4 py-2 font-semibold transition-colors hover:bg-card-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50'
+const buttonDanger =
+  'rounded-lg border border-danger px-4 py-2 font-semibold text-danger transition-colors hover:bg-card-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger disabled:cursor-not-allowed disabled:opacity-50'
 
 /** Turns an upload error from the user-service into a sentence for the user. */
 function avatarErrorMessage(error: unknown): string {
@@ -35,10 +43,12 @@ interface ProfileCardProps {
   /** Keycloak username: shown only, never sent to or stored by the user-service. */
   username: string
   roles: string[]
+  /** Turns the app's `me` query off (true) while the account is being deleted. */
+  onDeletingAccount: (deleting: boolean) => void
 }
 
-/** The logged-in user's profile: picture (upload / remove) and Steam64 ID (change). */
-export function ProfileCard({ me, username, roles }: ProfileCardProps) {
+/** The logged-in user's profile: picture (upload / remove), Steam64 ID (change) and privacy. */
+export function ProfileCard({ me, username, roles, onDeletingAccount }: ProfileCardProps) {
   const queryClient = useQueryClient()
   const fileInput = useRef<HTMLInputElement>(null)
   const [fileError, setFileError] = useState<string | null>(null)
@@ -216,6 +226,141 @@ export function ProfileCard({ me, username, roles }: ProfileCardProps) {
           </div>
         )}
       </div>
+
+      <PrivacySection onDeletingAccount={onDeletingAccount} />
     </section>
+  )
+}
+
+/** Import again, withdraw consent, delete the account. The last two ask for confirmation first. */
+function PrivacySection({ onDeletingAccount }: Pick<ProfileCardProps, 'onDeletingAccount'>) {
+  const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState<'withdraw' | 'delete' | null>(null)
+  const [deleteInput, setDeleteInput] = useState('')
+
+  const startImport = useMutation({ mutationFn: requestImport })
+  const withdraw = useMutation({
+    mutationFn: withdrawConsent,
+    // The next step is now 'consent', so App shows the consent screen.
+    onSuccess: (updated) => queryClient.setQueryData(userKeys.me(), updated),
+  })
+  const removeAccount = useMutation({
+    mutationFn: async () => {
+      // GET /users/me creates the user again, so none may run after the DELETE: turn the query off
+      // and cancel a request that is already on its way.
+      onDeletingAccount(true)
+      await queryClient.cancelQueries({ queryKey: userKeys.me() })
+      await deleteAccount()
+    },
+    // MapPick's data is gone. Keycloak's own page now asks the user to delete the login. If they
+    // cancel there, they come back with a new, empty profile.
+    onSuccess: () => void keycloak.login({ action: 'delete_account' }),
+    onError: () => onDeletingAccount(false), // the account still exists
+  })
+
+  const busy = withdraw.isPending || removeAccount.isPending || removeAccount.isSuccess
+
+  function closeConfirmation() {
+    setConfirming(null)
+    setDeleteInput('')
+    withdraw.reset()
+    removeAccount.reset()
+  }
+
+  function handleDeleteSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (deleteInput === 'DELETE') {
+      removeAccount.mutate()
+    }
+  }
+
+  return (
+    <div className="mt-4 border-t border-border pt-4">
+      <p className="mb-2 text-sm font-semibold">Privacy</p>
+
+      {confirming === null && (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => startImport.mutate()}
+            disabled={startImport.isPending}
+            className={buttonSecondary}
+          >
+            {startImport.isPending ? 'Starting…' : 'Import from Leetify'}
+          </button>
+          <button type="button" onClick={() => setConfirming('withdraw')} className={buttonSecondary}>
+            Withdraw consent
+          </button>
+          <button type="button" onClick={() => setConfirming('delete')} className={buttonDanger}>
+            Delete account
+          </button>
+        </div>
+      )}
+      {confirming === null && startImport.isSuccess && (
+        <p className="mt-2 text-sm text-muted" role="status">
+          Import started
+        </p>
+      )}
+      {confirming === null && startImport.error && (
+        <p className="mt-2 text-sm text-danger" role="alert">
+          {importErrorMessage(startImport.error)}
+        </p>
+      )}
+
+      {confirming === 'withdraw' && (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm text-muted">
+            Your Steam ID, profile picture and all stats are deleted. You can give consent again later.
+          </p>
+          {withdraw.isError && (
+            <p className="text-sm text-danger" role="alert">
+              Could not withdraw your consent. Try again in a moment.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => withdraw.mutate()} disabled={busy} className={buttonDanger}>
+              {withdraw.isPending ? 'Withdrawing…' : 'Withdraw consent'}
+            </button>
+            <button type="button" onClick={closeConfirmation} disabled={busy} className={buttonSecondary}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {confirming === 'delete' && (
+        <form onSubmit={handleDeleteSubmit} className="flex flex-col gap-2" noValidate>
+          <p className="text-sm text-muted">
+            All your MapPick data is deleted. This cannot be undone. After that, the login page asks you
+            to confirm that your login is deleted too.
+          </p>
+          <label htmlFor="delete-account-confirm" className="text-sm font-semibold">
+            Type DELETE to confirm
+          </label>
+          <input
+            id="delete-account-confirm"
+            value={deleteInput}
+            onChange={(event) => setDeleteInput(event.target.value)}
+            autoComplete="off"
+            disabled={busy}
+            aria-describedby={removeAccount.error ? 'delete-account-error' : undefined}
+            className="rounded-lg border border-border bg-elevated px-3 py-2 font-mono text-sm focus-visible:outline-2 focus-visible:outline-accent"
+          />
+          {removeAccount.error && (
+            <p id="delete-account-error" className="text-sm text-danger" role="alert">
+              {deleteAccountErrorMessage(removeAccount.error)}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" disabled={busy || deleteInput !== 'DELETE'} className={buttonDanger}>
+              {busy ? 'Deleting…' : 'Delete account'}
+            </button>
+            <button type="button" onClick={closeConfirmation} disabled={busy} className={buttonSecondary}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
   )
 }

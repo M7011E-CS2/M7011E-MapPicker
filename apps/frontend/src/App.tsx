@@ -14,8 +14,11 @@ import keycloak, { initializeKeycloak } from './keycloak';
 function App() {
   const [authenticated, setAuthenticated] = useState(false);
   const [user, setUser] = useState<KeycloakProfile | null>(null);
-  // Only after login, so the request carries a token. Creates the user on first login.
-  const me = useQuery({ ...meQuery(), enabled: authenticated });
+  // True from the moment the user confirms "Delete account" until they leave for Keycloak.
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  // Only after login, so the request carries a token. Creates the user on first login, so it must
+  // not run (e.g. when the window gets focus) once the account is being deleted.
+  const me = useQuery({ ...meQuery(), enabled: authenticated && !deletingAccount });
 
   useEffect(() => {
     // Initialize Keycloak
@@ -110,7 +113,12 @@ function App() {
         </div>
 
         <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-5">
-          <ProfileCard me={me.data} username={username} roles={roles} />
+          <ProfileCard
+            me={me.data}
+            username={username}
+            roles={roles}
+            onDeletingAccount={setDeletingAccount}
+          />
           <UserServiceStatus />
           {/* TODO(demo): demo-only lookup, replace with the import flow (see LeetifyProfileLookup). */}
           <LeetifyProfileLookup />

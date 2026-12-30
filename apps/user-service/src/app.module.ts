@@ -5,8 +5,11 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule, JwtAuthGuard, RolesGuard } from 'auth';
 import { HealthModule } from './health/health.module.js';
 import { IdentityModule } from './identity/identity.module.js';
+import { MessagingModule } from './messaging/messaging.module.js';
 import { CreateUsers1765670400000 } from './migrations/1765670400000-CreateUsers.js';
 import { UniqueSteam64Id1765756800000 } from './migrations/1765756800000-UniqueSteam64Id.js';
+import { CreateOutboxEvents1798664400000 } from './migrations/1798664400000-CreateOutboxEvents.js';
+import { OutboxEvent } from './outbox/outbox-event.entity.js';
 import { User } from './users/user.entity.js';
 import { UsersModule } from './users/users.module.js';
 
@@ -20,13 +23,14 @@ import { UsersModule } from './users/users.module.js';
         // One connection string, e.g. postgresql://user:password@host:5432/user_service.
         // In Kubernetes it comes from the user-service-db Secret (same as stats-service).
         url: config.getOrThrow<string>('DATABASE_URL'), // fail fast if missing
-        entities: [User],
-        migrations: [CreateUsers1765670400000, UniqueSteam64Id1765756800000],
+        entities: [User, OutboxEvent],
+        migrations: [CreateUsers1765670400000, UniqueSteam64Id1765756800000, CreateOutboxEvents1798664400000],
         migrationsRun: true,
         synchronize: false,
       }),
     }),
     AuthModule,
+    MessagingModule,
     HealthModule,
     UsersModule,
     IdentityModule,

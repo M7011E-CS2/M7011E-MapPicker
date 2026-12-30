@@ -44,6 +44,47 @@ service's own guard decides whether a login is required.
 
 The answer has no body and is never cached (`Cache-Control: no-store`).
 
+## Events
+
+Other services keep data about a player, so user-service tells them when a user changes. Event types
+are in `packages/contracts`.
+
+| Change | Events, in this order |
+|---|---|
+| `PUT /me/steam64-id`, first ID | `player.linked`, `import.requested` |
+| `PUT /me/steam64-id`, another ID | `player.unlinked` (old ID), `player.linked` (new), `import.requested` (new) |
+| `PUT /me/steam64-id`, the same ID | none |
+| `PUT /me/consent` `true` | none (no Steam64 ID is linked yet) |
+| `PUT /me/consent` `false` | `player.unlinked` if an ID was linked. The Steam64 ID and picture are deleted |
+| `POST /me/import` | `import.requested` (at most one per user per 60 s, else 429) |
+| `DELETE /me` | `player.unlinked` if an ID was linked, `user.deleted` |
+
+`DELETE /me` deletes MapPick's data only. The user deletes the login itself on Keycloak's own page, so
+user-service needs no Keycloak admin rights.
+
+### The outbox
+
+A request never publishes to RabbitMQ. It writes the events to the table `outbox_events`, in the same
+transaction as the change to `users`. So both are saved or neither is, and a crash or a stopped
+RabbitMQ can't lose a `player.unlinked` (which would leave data that must be deleted, GDPR).
+
+`OutboxRelayJob` publishes the rows every 2 seconds, in the order of `seq`, and then sets
+`published_at`. One pod at a time does this (Postgres advisory lock). If publishing fails, the run
+stops and the next one starts with the same event, so the order is kept. An event can be sent twice,
+always with the same `eventId`: consumers must be idempotent. Published rows are deleted after 7 days,
+because they contain Steam64 IDs.
+
+Events that are not sent yet:
+
+```sql
+SELECT id, routing_key, created_at FROM outbox_events WHERE published_at IS NULL ORDER BY seq;
+```
+
+### Backfill
+
+The migration that creates the table also adds one `player.linked` for every user with consent and a
+linked Steam64 ID. They linked before user-service published events, so stats-service did not know them.
+
 ## Project setup
 
 ```bash
