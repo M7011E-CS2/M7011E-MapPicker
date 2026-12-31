@@ -21,6 +21,10 @@ export interface MapStats {
   deaths: number;
   headshotPercentage: number | null;
   averageDamagePerRound: number | null;
+  /** Rounds played on the map, over all its matches. */
+  rounds: number;
+  /** The player's own Leetify Rating on the map, averaged by MapPick (weighted by rounds). null = no rounds. */
+  averageLeetifyRating: number | null;
   multi3k: number;
   multi4k: number;
   multi5k: number;
@@ -41,6 +45,8 @@ export interface HistoryQuery {
 export interface MatchQuery {
   map?: string;
   limit: number;
+  /** How many matches to skip first (for paging). */
+  offset: number;
 }
 
 /** Profile columns shared by player_profiles and profile_snapshots, in parameter order. */
@@ -244,10 +250,13 @@ export class StatsService {
   }
 
   /** The player's matches, newest first, optionally on one map. */
-  listMatches(steam64Id: string, { map, limit }: MatchQuery): Promise<PlayerMatch[]> {
+  listMatches(steam64Id: string, { map, limit, offset }: MatchQuery): Promise<PlayerMatch[]> {
     return this.matches.find({
       where: map ? { steam64Id, mapName: map } : { steam64Id },
-      order: { finishedAt: 'DESC' },
+      // matchId as a second key: two matches with the same finishedAt would otherwise come back in
+      // any order, so between two pages one could be shown twice and another never.
+      order: { finishedAt: 'DESC', matchId: 'DESC' },
+      skip: offset,
       take: limit,
     });
   }
@@ -330,6 +339,8 @@ export class StatsService {
       headshot_kills: number | null;
       total_damage: number | null;
       damage_rounds: number | null;
+      rounds: number;
+      average_leetify_rating: number | string | null;
       multi3k: number;
       multi4k: number;
       multi5k: number;
@@ -347,6 +358,12 @@ export class StatsService {
               SUM(headshot_kills)::int                                                 AS headshot_kills,
               SUM(total_damage)::int                                                   AS total_damage,
               SUM(rounds_won + rounds_lost) FILTER (WHERE total_damage IS NOT NULL)::int AS damage_rounds,
+              SUM(rounds_won + rounds_lost)::int             AS rounds,
+              -- A match's Leetify Rating is already an average per round, so weighting by rounds
+              -- makes a long match count more than a short one. NULLIF: no rounds → NULL, not a
+              -- division by zero. float8 so the driver returns a number (numeric arrives as text).
+              (SUM(leetify_rating * (rounds_won + rounds_lost))
+                 / NULLIF(SUM(rounds_won + rounds_lost), 0))::float8                   AS average_leetify_rating,
               COALESCE(SUM(multi3k), 0)::int                 AS multi3k,
               COALESCE(SUM(multi4k), 0)::int                 AS multi4k,
               COALESCE(SUM(multi5k), 0)::int                 AS multi5k,
@@ -368,6 +385,9 @@ export class StatsService {
       deaths: r.deaths,
       headshotPercentage: r.detail_kills ? (r.headshot_kills ?? 0) / r.detail_kills : null,
       averageDamagePerRound: r.damage_rounds ? (r.total_damage ?? 0) / r.damage_rounds : null,
+      rounds: r.rounds,
+      // Number(): a number in the API even if the driver ever sends the value as text.
+      averageLeetifyRating: r.average_leetify_rating === null ? null : Number(r.average_leetify_rating),
       multi3k: r.multi3k,
       multi4k: r.multi4k,
       multi5k: r.multi5k,

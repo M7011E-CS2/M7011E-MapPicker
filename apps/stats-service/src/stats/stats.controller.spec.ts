@@ -150,17 +150,22 @@ describe('StatsController', () => {
       } satisfies PlayerMatch;
       stats.listMatches.mockResolvedValue([match]);
 
-      const [result] = await controller.getMatches(params, { map: 'de_inferno', limit: 10 });
+      const [result] = await controller.getMatches(params, { map: 'de_inferno', limit: 10, offset: 0 });
 
       const { steam64Id, ...expected } = match;
       void steam64Id;
       expect(result).toEqual(expected);
-      expect(stats.listMatches).toHaveBeenCalledWith(STEAM64_ID, { map: 'de_inferno', limit: 10 });
+      expect(stats.listMatches).toHaveBeenCalledWith(STEAM64_ID, { map: 'de_inferno', limit: 10, offset: 0 });
     });
 
-    it('defaults to 50 matches', async () => {
+    it('defaults to 50 matches from the newest (offset 0)', async () => {
       await controller.getMatches(params, {} as never);
-      expect(stats.listMatches).toHaveBeenCalledWith(STEAM64_ID, { map: undefined, limit: 50 });
+      expect(stats.listMatches).toHaveBeenCalledWith(STEAM64_ID, { map: undefined, limit: 50, offset: 0 });
+    });
+
+    it('passes the offset on, to page through older matches', async () => {
+      await controller.getMatches(params, { limit: 50, offset: 100 });
+      expect(stats.listMatches).toHaveBeenCalledWith(STEAM64_ID, { map: undefined, limit: 50, offset: 100 });
     });
   });
 
@@ -191,7 +196,7 @@ describe('StatsController', () => {
     it.each([
       ['history', () => controller.getHistory(params, {})],
       ['maps', () => controller.getMaps(params)],
-      ['matches', () => controller.getMatches(params, { limit: 10 })],
+      ['matches', () => controller.getMatches(params, { limit: 10, offset: 0 })],
       ['demos', () => controller.getDemos(params, { limit: 10 })],
     ])('GET /players/:steam64Id/%s', async (_, call) => {
       stats.mapStats.mockResolvedValue([]);

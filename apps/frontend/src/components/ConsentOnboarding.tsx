@@ -25,7 +25,7 @@ export function ConsentOnboarding() {
 
   return (
     <main className="grid min-h-svh place-items-center px-4">
-      <section className="w-full max-w-md rounded-xl border border-border bg-card px-6 py-6 shadow-lg shadow-black/35">
+      <section className="panel w-full max-w-md px-6 py-6">
         <p className="mb-1 text-xs font-semibold tracking-widest text-muted uppercase">Step 1 of 2</p>
         <h1 className="mb-2 text-2xl font-extrabold tracking-tight">Your data</h1>
         <p className="mb-3 text-muted">To recommend maps, MapPick stores:</p>

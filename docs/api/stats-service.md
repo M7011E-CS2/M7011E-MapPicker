@@ -44,6 +44,7 @@ An **unknown player** gets 404 on the profile route, but 200 with an empty array
 | `to` | query | `history` | Optional ISO 8601 date-time. Only snapshots at or before it. |
 | `map` | query | `matches` | Optional, at most 32 characters, e.g. `de_inferno`. |
 | `limit` | query | `matches` | Optional integer 1–200, default 50. |
+| `offset` | query | `matches` | Optional integer 0–100000, default 0. Skips that many matches first, to page through older ones. |
 | `limit` | query | `demos` | Optional integer 1–100, default 20. |
 
 Unknown query parameters are rejected with 400 (`forbidNonWhitelisted`).
@@ -126,6 +127,8 @@ Most played map first.
     "deaths": 30,
     "headshotPercentage": 0.5,
     "averageDamagePerRound": 80,
+    "rounds": 60,
+    "averageLeetifyRating": 0.0712,
     "multi3k": 3,
     "multi4k": 0,
     "multi5k": 0,
@@ -135,12 +138,21 @@ Most played map first.
 ```
 
 - `winrate`, `headshotPercentage` and `averageDamagePerRound` are computed by MapPick from raw counts.
+- `rounds` is the number of rounds played on the map (`rounds_won + rounds_lost`, summed).
+- `averageLeetifyRating` is **calculated by MapPick, not a score from Leetify**: the player's own
+  match ratings on this map, weighted by rounds (`SUM(rating × rounds) / SUM(rounds)`), on
+  Leetify's raw scale (e.g. `0.0342`). A match rating is already a per-round average, so a long
+  match counts more than a short one. `null` if the matches have no rounds. It is never averaged
+  across players, and no other Leetify score is averaged.
 - `headshotPercentage` and `averageDamagePerRound` count only matches that have the detail data.
   They are `null` if none do.
 
 ### `GET /players/{steam64Id}/matches`: match list
 
-Newest first, at most `limit` matches, optionally only on `map`.
+Newest first, at most `limit` matches, optionally only on `map`. Matches with the same
+`finishedAt` are ordered by `matchId`, so the order is the same on every request. To page
+through all matches, ask for `offset=0`, then `offset=50`, `offset=100` … (with `limit=50`)
+until a page comes back with fewer than `limit` matches.
 
 ```json
 [

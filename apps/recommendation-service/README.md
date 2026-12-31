@@ -4,7 +4,7 @@ Ranks CS2 maps for a lobby of players and pushes live updates to the lobby over 
 WebSocket. Data Provided by Leetify.
 
 - **Stateless:** no database. Redis only (cache, everything in it can be rebuilt).
-- **Port:** `3003` by default (`PORT`).
+- **Port:** `3006` locally (`PORT` in `.env`; 3003 is stats-service).
 
 > **Status:** player stats are received and stored (`player-stats/`). Ranking and lobbies
 > are still empty modules; each module file lists what it will contain.
@@ -15,7 +15,7 @@ WebSocket. Data Provided by Leetify.
 docker compose -f local/docker-compose.yml up -d   # from the repo root (Redis, RabbitMQ)
 cp apps/recommendation-service/.env.example apps/recommendation-service/.env
 pnpm --filter recommendation-service start:dev
-curl localhost:3003/health
+curl localhost:3006/health
 ```
 
 ## Structure

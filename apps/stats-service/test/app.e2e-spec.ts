@@ -381,12 +381,43 @@ describe('stats-service (e2e, real Postgres)', () => {
       expect(inferno.body.map((m: { matchId: string }) => m.matchId)).toEqual(['m3']);
     });
 
-    it.each(['limit=0', 'limit=201', 'limit=ten', 'unknown=1'])('400 on invalid query (%s)', async (query) => {
-      await request(app.getHttpServer())
-        .get(`/players/${ALICE}/matches?${query}`)
-        .set('Authorization', `Bearer ${await token()}`)
-        .expect(400);
+    it('two pages together hold every match exactly once, also with equal finishedAt', async () => {
+      const sameTime = '2026-12-05T20:00:00.000Z';
+      await matches.handle(
+        matchesEvent(ALICE, [
+          match('m1', 'de_inferno', 'win', '2026-12-01T20:00:00.000Z'),
+          match('m2', 'de_nuke', 'loss', sameTime),
+          match('m3', 'de_mirage', 'win', sameTime), // same time as m2: only matchId orders them
+          match('m4', 'de_inferno', 'tie', '2026-12-04T20:00:00.000Z'),
+          match('m5', 'de_dust2', 'loss', '2026-12-06T20:00:00.000Z'),
+        ]),
+      );
+      const auth = `Bearer ${await token()}`;
+      const page = async (offset: number) =>
+        (await request(app.getHttpServer())
+          .get(`/players/${ALICE}/matches?limit=2&offset=${offset}`)
+          .set('Authorization', auth)
+          .expect(200)).body.map((m: { matchId: string }) => m.matchId) as string[];
+
+      const first = await page(0);
+      const second = await page(2);
+      const third = await page(4);
+      expect(first).toEqual(['m5', 'm3']); // m3 before m2: same time, matchId descending
+      expect(second).toEqual(['m2', 'm4']);
+      expect(third).toEqual(['m1']);
+      expect([...first, ...second, ...third].sort()).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
+      expect(await page(5)).toEqual([]); // past the end: empty, not an error
     });
+
+    it.each(['limit=0', 'limit=201', 'limit=ten', 'offset=-1', 'offset=1.5', 'offset=100001', 'unknown=1'])(
+      '400 on invalid query (%s)',
+      async (query) => {
+        await request(app.getHttpServer())
+          .get(`/players/${ALICE}/matches?${query}`)
+          .set('Authorization', `Bearer ${await token()}`)
+          .expect(400);
+      },
+    );
   });
 
   describe('GET /players/:steam64Id/maps', () => {
@@ -416,6 +447,8 @@ describe('stats-service (e2e, real Postgres)', () => {
           deaths: 30,
           headshotPercentage: 0.5, // 30 headshot kills / 60 kills
           averageDamagePerRound: 80, // 4800 damage / 60 rounds
+          rounds: 60,
+          averageLeetifyRating: 0.0712, // every match has the same rating
           multi3k: 3,
           multi4k: 0,
           multi5k: 0,
@@ -461,6 +494,32 @@ describe('stats-service (e2e, real Postgres)', () => {
         .set('Authorization', `Bearer ${await token()}`);
       // m2 has no headshot or damage data, so only m1's 20 kills / 20 rounds count.
       expect(res.body[0]).toMatchObject({ matches: 2, kills: 40, headshotPercentage: 0.5, averageDamagePerRound: 80 });
+    });
+
+    it('averages the Leetify Rating weighted by rounds, not per match', async () => {
+      await matches.handle(
+        matchesEvent(ALICE, [
+          { ...match('m1', 'de_dust2', 'win'), roundsWon: 13, roundsLost: 3, leetifyRating: 0.1 }, // 16 rounds
+          { ...match('m2', 'de_dust2', 'loss'), roundsWon: 14, roundsLost: 16, leetifyRating: -0.02 }, // 30 rounds
+        ]),
+      );
+      const res = await request(app.getHttpServer())
+        .get(`/players/${ALICE}/maps`)
+        .set('Authorization', `Bearer ${await token()}`);
+      // (0.1 × 16 + -0.02 × 30) / 46 = 1 / 46 ≈ 0.0217. The plain average would be 0.04.
+      expect(res.body[0]).toMatchObject({ mapName: 'de_dust2', rounds: 46 });
+      expect(typeof res.body[0].averageLeetifyRating).toBe('number');
+      expect(res.body[0].averageLeetifyRating).toBeCloseTo(1 / 46, 6);
+    });
+
+    it('average Leetify Rating is null when the matches have no rounds', async () => {
+      await matches.handle(
+        matchesEvent(ALICE, [{ ...match('m1', 'de_train', 'tie'), roundsWon: 0, roundsLost: 0 }]),
+      );
+      const res = await request(app.getHttpServer())
+        .get(`/players/${ALICE}/maps`)
+        .set('Authorization', `Bearer ${await token()}`);
+      expect(res.body[0]).toMatchObject({ mapName: 'de_train', rounds: 0, averageLeetifyRating: null });
     });
 
     it("only returns the requested player's matches", async () => {

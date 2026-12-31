@@ -223,6 +223,8 @@ describe('StatsService', () => {
           headshot_kills: 25,
           total_damage: 4000,
           damage_rounds: 50,
+          rounds: 60,
+          average_leetify_rating: 0.0342,
           multi3k: 3,
           multi4k: 1,
           multi5k: 0,
@@ -242,6 +244,8 @@ describe('StatsService', () => {
           deaths: 60,
           headshotPercentage: 0.5,
           averageDamagePerRound: 80,
+          rounds: 60,
+          averageLeetifyRating: 0.0342,
           multi3k: 3,
           multi4k: 1,
           multi5k: 0,
@@ -265,6 +269,8 @@ describe('StatsService', () => {
           headshot_kills: null,
           total_damage: null,
           damage_rounds: null,
+          rounds: 20,
+          average_leetify_rating: 0.05,
           multi3k: 0,
           multi4k: 0,
           multi5k: 0,
@@ -274,6 +280,41 @@ describe('StatsService', () => {
       const [stats] = await service.mapStats(STEAM64_ID);
       expect(stats.headshotPercentage).toBeNull();
       expect(stats.averageDamagePerRound).toBeNull();
+    });
+
+    it('average Leetify Rating: a number even if the driver sends text, null when there are no rounds', async () => {
+      const row = (map_name: string, rounds: number, average_leetify_rating: string | null) => ({
+        map_name,
+        matches: 1,
+        wins: 1,
+        losses: 0,
+        ties: 0,
+        kills: 0,
+        deaths: 0,
+        detail_kills: null,
+        headshot_kills: null,
+        total_damage: null,
+        damage_rounds: null,
+        rounds,
+        average_leetify_rating,
+        multi3k: 0,
+        multi4k: 0,
+        multi5k: 0,
+        last_played_at: new Date(),
+      });
+      dataSource.query.mockResolvedValue([row('de_inferno', 46, '0.0217'), row('de_nuke', 0, null)]);
+
+      const [inferno, nuke] = await service.mapStats(STEAM64_ID);
+      expect(inferno).toMatchObject({ rounds: 46, averageLeetifyRating: 0.0217 });
+      expect(nuke).toMatchObject({ rounds: 0, averageLeetifyRating: null });
+    });
+
+    it('weights the average by rounds in SQL, and never divides by zero', async () => {
+      dataSource.query.mockResolvedValue([]);
+      await service.mapStats(STEAM64_ID);
+      const sql = dataSource.query.mock.calls[0][0] as string;
+      expect(sql).toContain('SUM(leetify_rating * (rounds_won + rounds_lost))');
+      expect(sql).toContain('NULLIF(SUM(rounds_won + rounds_lost), 0)');
     });
 
     it('returns [] when the user has no matches', async () => {
@@ -296,6 +337,8 @@ describe('StatsService', () => {
         headshot_kills: null,
         total_damage: null,
         damage_rounds: null,
+        rounds: 0,
+        average_leetify_rating: null,
         multi3k: 0,
         multi4k: 0,
         multi5k: 0,
@@ -352,13 +395,18 @@ describe('StatsService', () => {
   });
 
   describe('listMatches', () => {
-    it('newest first, limited', async () => {
-      await service.listMatches(STEAM64_ID, { limit: 20 });
-      expect(matches.find).toHaveBeenCalledWith({ where: { steam64Id: STEAM64_ID }, order: { finishedAt: 'DESC' }, take: 20 });
+    it('newest first (matchId breaks ties), limited, from the offset', async () => {
+      await service.listMatches(STEAM64_ID, { limit: 20, offset: 40 });
+      expect(matches.find).toHaveBeenCalledWith({
+        where: { steam64Id: STEAM64_ID },
+        order: { finishedAt: 'DESC', matchId: 'DESC' },
+        skip: 40,
+        take: 20,
+      });
     });
 
     it('only one map when asked', async () => {
-      await service.listMatches(STEAM64_ID, { map: 'de_nuke', limit: 50 });
+      await service.listMatches(STEAM64_ID, { map: 'de_nuke', limit: 50, offset: 0 });
       expect(matches.find.mock.calls[0][0].where).toEqual({ steam64Id: STEAM64_ID, mapName: 'de_nuke' });
     });
   });

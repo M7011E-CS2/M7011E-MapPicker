@@ -3,12 +3,6 @@ import { ApiError, apiFetch } from './client'
 
 // All user-service calls. Paths are relative to /api (the user-service lives at /api/users).
 
-/** Response of the user-service's public GET /health. */
-export interface Health {
-  status: string
-  database: 'up' | 'down'
-}
-
 /**
  * What the user must do next before they can use the app (mirrors the user-service's
  * ProfileResponse): first consent, then link a Steam account, then 'done'.
@@ -60,13 +54,7 @@ export function deleteAccountErrorMessage(error: unknown): string {
 // Query keys are defined once so components and cache invalidation always match.
 export const userKeys = {
   all: ['users'] as const,
-  health: () => [...userKeys.all, 'health'] as const,
   me: () => [...userKeys.all, 'me'] as const,
-}
-
-/** Reaches the user-service through the ingress (or the Vite proxy in dev). */
-export function getHealth(signal?: AbortSignal): Promise<Health> {
-  return apiFetch<Health>('/users/health', { signal })
 }
 
 /** Also creates the user in user-service on their first login. */
@@ -127,15 +115,6 @@ export function removeAvatar(): Promise<void> {
 
 // queryOptions bundles key + fetcher so they can't drift apart, and gives full type inference.
 // TanStack passes `signal`, so the request is cancelled if the component unmounts.
-export const healthQuery = () =>
-  queryOptions({
-    queryKey: userKeys.health(),
-    queryFn: ({ signal }) => getHealth(signal),
-    enabled: false, // only when the button is clicked
-    retry: false, // a health check should report the first failure, not hide it
-    staleTime: 0,
-  })
-
 export const meQuery = () =>
   queryOptions({
     queryKey: userKeys.me(),

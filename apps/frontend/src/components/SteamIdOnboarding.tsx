@@ -34,7 +34,7 @@ export function SteamIdOnboarding() {
 
   return (
     <main className="grid min-h-svh place-items-center px-4">
-      <section className="w-full max-w-md rounded-xl border border-border bg-card px-6 py-6 shadow-lg shadow-black/35">
+      <section className="panel w-full max-w-md px-6 py-6">
         <p className="mb-1 text-xs font-semibold tracking-widest text-muted uppercase">Step 2 of 2</p>
         <h1 className="mb-2 text-2xl font-extrabold tracking-tight">Link your Steam account</h1>
         <p className="mb-5 text-muted">
@@ -65,7 +65,7 @@ export function SteamIdOnboarding() {
             required
             aria-invalid={error !== null}
             aria-describedby={error ? 'onboarding-steam64-id-error' : undefined}
-            className="rounded-lg border border-border bg-elevated px-3 py-2 font-mono text-sm placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+            className="well border border-border px-3 py-2 font-mono text-sm placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
           />
           {error && (
             <p id="onboarding-steam64-id-error" className="text-sm text-danger" role="alert">
