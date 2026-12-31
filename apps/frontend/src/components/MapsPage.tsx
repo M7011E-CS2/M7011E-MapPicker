@@ -170,7 +170,7 @@ export function MapsPage({ steam64Id }: { steam64Id: string }) {
 
   return (
     <>
-      {/* The recommended map's scene, behind the banner and the top of the first panel. */}
+      {/* The light behind the recommended map's 3D model (the model itself is in MapBanner). */}
       <MapScene mapName={ranked[0].mapName} />
       {/* Separate siblings with a gap, so another section can go between them later. */}
       <div className="flex flex-col gap-11">

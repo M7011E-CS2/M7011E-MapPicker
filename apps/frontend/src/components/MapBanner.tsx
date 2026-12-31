@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { recentMatchesQuery, type Match, type MapStats } from '../api/stats'
 import { mapLabel } from '../maps'
 import { followLink, pageHref } from '../usePage'
+import { MapHero } from './MapHero'
 
 interface MapBannerProps {
   steam64Id: string
@@ -23,10 +24,8 @@ export function MapBanner({ steam64Id, map }: MapBannerProps) {
   const label = mapLabel(map.mapName)
   const winPercent = Math.round(map.winrate * 100)
 
-  // No box: the text stands directly on the map's scene (MapsPage renders the scene). The space
-  // below lets the next panel overlap the bottom of the scene.
   return (
-    <section className="mt-8 mb-10 flex flex-col items-start">
+    <MapHero mapName={map.mapName}>
       <h1 className="text-[56px] leading-[0.95] font-extrabold tracking-[-0.05em] sm:text-[92px]">Play {label}</h1>
       <p className="mt-4.5 max-w-[42ch] text-[19px] text-[#e3e6ed]">
         Your highest win rate: {winPercent}% over {map.matches} matches.
@@ -64,6 +63,6 @@ export function MapBanner({ steam64Id, map }: MapBannerProps) {
       >
         See your {label} matches
       </a>
-    </section>
+    </MapHero>
   )
 }
