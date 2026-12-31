@@ -16,7 +16,7 @@ const TABS = [
  */
 export function MatchesTabs({ current }: MatchesTabsProps) {
   return (
-    <nav aria-label="Matches" className="mt-5.5 mb-8 inline-flex flex-wrap gap-1 rounded-xl bg-elevated p-1">
+    <nav aria-label="Matches" className="panel mt-5.5 mb-8 inline-flex flex-wrap gap-1 p-1">
       {TABS.map(tab => {
         const active = tab.page === current
         return (
@@ -26,7 +26,7 @@ export function MatchesTabs({ current }: MatchesTabsProps) {
             onClick={event => followLink(event, tab.page)}
             aria-current={active ? 'page' : undefined}
             className={`rounded-lg px-4 py-2.75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-              active ? 'bg-border font-semibold text-text' : 'font-medium text-muted hover:text-text'
+              active ? 'bg-[#232938] font-semibold text-text' : 'font-medium text-muted hover:text-text'
             }`}
           >
             {tab.label}

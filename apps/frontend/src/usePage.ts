@@ -1,14 +1,14 @@
 import { useEffect, useState, type MouseEvent } from 'react'
 
 // The current page lives in the query string: `/` is Maps, `/?page=matches` (all matches),
-// `/?page=demos` (uploaded demos), `/?page=settings`, and one map's details are
+// `/?page=demos` (uploaded demos), `/?page=settings`, `/?page=profile`, and one map's details are
 // `/?page=map&map=de_inferno`.
 // - Not paths like /matches: production nginx uses its default config, so refreshing such a
 //   path would give 404.
 // - Not hashes: Keycloak returns its login data in the URL hash, and DemosPanel uses hash
 //   links to jump to a match.
 
-export type Page = 'maps' | 'matches' | 'demos' | 'settings' | 'map'
+export type Page = 'maps' | 'matches' | 'demos' | 'settings' | 'profile' | 'map'
 
 interface PageLocation {
   page: Page
@@ -24,7 +24,7 @@ function readLocation(): PageLocation {
   if (page === 'map' && map) {
     return { page: 'map', map }
   }
-  if (page === 'matches' || page === 'demos' || page === 'settings') {
+  if (page === 'matches' || page === 'demos' || page === 'settings' || page === 'profile') {
     return { page, map: null }
   }
   return { page: 'maps', map: null }

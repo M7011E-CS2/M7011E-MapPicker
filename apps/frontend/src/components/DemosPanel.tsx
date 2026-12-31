@@ -20,7 +20,7 @@ import {
 
 const buttonPrimary =
   'rounded-lg bg-accent px-4 py-2 font-semibold text-white transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50'
-const card = 'rounded-xl border border-border bg-card px-6 py-5 shadow-lg shadow-black/35'
+const card = 'panel px-6 py-5'
 const cardTitle = 'mb-4 text-xs font-semibold tracking-widest text-muted uppercase'
 
 /**
@@ -282,7 +282,7 @@ function MatchRow({ match }: { match: DemoMatch }) {
 
   return (
     // scroll-mt: keeps the row clear of the sticky header when jumped to from "My uploads".
-    <details id={matchRowId(match.demoId)} className="scroll-mt-20 rounded-lg border border-border bg-elevated px-4 py-3">
+    <details id={matchRowId(match.demoId)} className="well scroll-mt-20 px-4 py-3">
       <summary className="cursor-pointer">
         <span className="font-semibold">{match.mapName}</span>{' '}
         <span className={outcome.className}>

@@ -1,7 +1,8 @@
-import type { CSSProperties } from 'react'
 import type { MapStats } from '../api/stats'
 import { formatRating, formatSignedTick, mapLabel } from '../maps'
+import { mapTheme } from '../mapThemes'
 import { followLink, pageHref } from '../usePage'
+import { MapThumb } from './MapThumb'
 
 // "Performance" here means the player's average Leetify Rating on a map, which stats-service
 // calculates from their match ratings (weighted by rounds). It is not combined with anything
@@ -22,8 +23,10 @@ interface ChartMap {
   matches: number
 }
 
-const RATING_TEXT_COLOUR = '#8fc0ff'
-const RATING_DOT_COLOUR = '#6aa9f7'
+/** The lighter upper-right part of the plot: high win rate and positive rating. */
+const BEST_CORNER_COLOUR = '#1b2130'
+/** Rounded corners of the sunken plot area. */
+const PLOT_RADIUS = 8
 /** "but only win X%": only when the win rate is at least this much lower than on the pink map. */
 const CLEARLY_LOWER_WINRATE = 0.05
 
@@ -188,19 +191,17 @@ function ticks(min: number, max: number, step: number): number[] {
   return result
 }
 
-/** A map name that opens the map's details page. */
-function MapNameLink({ mapName, label, className = '', style }: {
-  mapName: string
-  label: string
-  className?: string
-  style?: CSSProperties
-}) {
+/**
+ * A map's picture and its name in the map's own colour, linking to the map's details page.
+ * The name is always written, so the colour is never the only clue.
+ */
+function MapNameLink({ mapName, label }: { mapName: string; label: string }) {
   return (
     <a
       href={pageHref('map', mapName)}
       onClick={event => followLink(event, 'map', mapName)}
-      className={`rounded-sm underline decoration-2 underline-offset-[6px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${className}`}
-      style={style}
+      className="rounded-sm underline decoration-2 underline-offset-[6px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      style={{ color: mapTheme(mapName).accent }}
     >
       {label}
     </a>
@@ -244,12 +245,6 @@ export function PerformanceSection({ ranked }: PerformanceSectionProps) {
     PLOT.bottom - ((rating - y.min) / (y.max - y.min)) * (PLOT.bottom - PLOT.top)
   const radius = (matches: number) => Math.max(MIN_RADIUS, MAX_RADIUS * Math.sqrt(matches / mostMatches))
 
-  const dotColour = (map: ChartMap) => {
-    if (map.mapName === bestWin.mapName) return 'var(--color-accent)'
-    if (map.mapName === bestRating.mapName) return RATING_DOT_COLOUR
-    return 'var(--color-muted)'
-  }
-
   const chartLabel = sameMap
     ? `Chart of maps by win rate and average Leetify Rating. ${bestWinLabel} has both the highest win rate and the highest rating.`
     : `Chart of maps by win rate and average Leetify Rating. ${bestWinLabel} has the highest win rate, ${bestRating.label} the highest rating.`
@@ -269,44 +264,49 @@ export function PerformanceSection({ ranked }: PerformanceSectionProps) {
   const bigName = 'text-3xl leading-tight font-extrabold tracking-tight'
 
   return (
-    <section>
-      <h2 className="mb-3.5 text-2xl font-bold tracking-tight">Where you win and where you play best</h2>
-      <div className="flex flex-wrap gap-x-10 gap-y-7 rounded-xl bg-elevated px-7 pt-7 pb-6">
-        <div className="flex flex-[1_1_250px] flex-col gap-6">
+    <section className="panel px-7 pt-7 pb-5.5">
+      <h2 className="mb-5.5 text-2xl font-bold tracking-tight">Where you win and where you play best</h2>
+      <div className="flex flex-wrap gap-x-10 gap-y-7">
+        <div className="flex flex-[1_1_280px] flex-col gap-7.5">
           {sameMap ? (
-            <div>
-              <p className="text-muted">Highest win rate and best performance</p>
-              <p className={bigName}>
-                <MapNameLink mapName={bestWin.mapName} label={bestWinLabel} className="text-accent" />
-              </p>
-              <p className="mt-1 text-text/80">
-                You win {bestWinPercent}% of your matches here, and your average Leetify Rating is{' '}
-                {bestRatingText}, your highest.
-              </p>
+            <div className="flex items-start gap-4">
+              <MapThumb mapName={bestWin.mapName} />
+              <div>
+                <p className="text-muted">Highest win rate and best performance</p>
+                <p className={bigName}>
+                  <MapNameLink mapName={bestWin.mapName} label={bestWinLabel} />
+                </p>
+                <p className="mt-1 text-text/80">
+                  You win {bestWinPercent}% of your matches here, and your average Leetify Rating is{' '}
+                  {bestRatingText}, your highest.
+                </p>
+              </div>
             </div>
           ) : (
             <>
-              <div>
-                <p className="text-muted">Highest win rate</p>
-                <p className={bigName}>
-                  <MapNameLink mapName={bestWin.mapName} label={bestWinLabel} className="text-accent" />
-                </p>
-                <p className="mt-1 text-text/80">You win {bestWinPercent}% of your matches.</p>
+              <div className="flex items-start gap-4">
+                <MapThumb mapName={bestWin.mapName} />
+                <div>
+                  <p className="text-muted">Highest win rate</p>
+                  <p className={bigName}>
+                    <MapNameLink mapName={bestWin.mapName} label={bestWinLabel} />
+                  </p>
+                  <p className="mt-1 text-text/80">You win {bestWinPercent}% of your matches.</p>
+                </div>
               </div>
-              <div>
-                <p className="text-muted">Best performance</p>
-                <p className={bigName}>
-                  <MapNameLink
-                    mapName={bestRating.mapName}
-                    label={bestRating.label}
-                    style={{ color: RATING_TEXT_COLOUR }}
-                  />
-                </p>
-                <p className="mt-1 text-text/80">
-                  {clearlyLower
-                    ? `Your average Leetify Rating is ${bestRatingText}, but you only win ${bestRatingWinPercent}% of your matches.`
-                    : `Your average Leetify Rating is ${bestRatingText}, and you win ${bestRatingWinPercent}% of your matches.`}
-                </p>
+              <div className="flex items-start gap-4">
+                <MapThumb mapName={bestRating.mapName} />
+                <div>
+                  <p className="text-muted">Best performance</p>
+                  <p className={bigName}>
+                    <MapNameLink mapName={bestRating.mapName} label={bestRating.label} />
+                  </p>
+                  <p className="mt-1 text-text/80">
+                    {clearlyLower
+                      ? `Your average Leetify Rating is ${bestRatingText}, but you only win ${bestRatingWinPercent}% of your matches.`
+                      : `Your average Leetify Rating is ${bestRatingText}, and you win ${bestRatingWinPercent}% of your matches.`}
+                  </p>
+                </div>
               </div>
             </>
           )}
@@ -326,12 +326,20 @@ export function PerformanceSection({ ranked }: PerformanceSectionProps) {
               aria-label={chartLabel}
               className="block h-auto w-full min-w-140 font-sans"
             >
+              {/* The plot is sunken into the panel. */}
               <rect
                 x={PLOT.left}
                 y={PLOT.top}
                 width={PLOT.right - PLOT.left}
                 height={PLOT.bottom - PLOT.top}
-                fill="var(--color-card)"
+                rx={PLOT_RADIUS}
+                fill="var(--color-sunken)"
+              />
+              {/* The upper-right part (you win and play well) is a little lighter. Its top-right
+                  corner is rounded like the plot's. */}
+              <path
+                d={`M${midX} ${PLOT.top}H${PLOT.right - PLOT_RADIUS}a${PLOT_RADIUS} ${PLOT_RADIUS} 0 0 1 ${PLOT_RADIUS} ${PLOT_RADIUS}V${zeroY}H${midX}z`}
+                fill={BEST_CORNER_COLOUR}
               />
               {/* 50% win rate and rating 0 split the plot into four parts. */}
               <path
@@ -374,15 +382,18 @@ export function PerformanceSection({ ranked }: PerformanceSectionProps) {
               </g>
 
               {/* All dots first, then all labels, so no dot is drawn over a label. */}
-              {/* The outline in the plot colour keeps overlapping dots apart. */}
+              {/* Each dot in its map's colour, with a small dark shadow below it. The outline in the
+                  plot colour keeps overlapping dots apart. */}
               {maps.map((map, index) => (
-                <circle
-                  key={map.mapName}
-                  {...dots[index]}
-                  fill={dotColour(map)}
-                  stroke="var(--color-card)"
-                  strokeWidth="2"
-                />
+                <g key={map.mapName}>
+                  <circle cx={dots[index].cx} cy={dots[index].cy + 4} r={dots[index].r} fill="#000" opacity="0.45" />
+                  <circle
+                    {...dots[index]}
+                    fill={mapTheme(map.mapName).accent}
+                    stroke="var(--color-sunken)"
+                    strokeWidth="2"
+                  />
+                </g>
               ))}
               {labels.map(
                 (label, index) =>

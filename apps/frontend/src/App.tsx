@@ -5,11 +5,14 @@ import { meQuery } from './api/users';
 import { AppHeader } from './components/AppHeader';
 import { ConsentOnboarding } from './components/ConsentOnboarding';
 import { DemosPanel } from './components/DemosPanel';
+import { ImportProvider } from './components/ImportProvider';
 import { MapDetailPage } from './components/MapDetailPage';
 import { MatchesPage } from './components/MatchesPage';
 import { MatchesTabs } from './components/MatchesTabs';
+import { MapScene } from './components/MapScene';
 import { MapsPage } from './components/MapsPage';
 import { ProfileCard } from './components/ProfileCard';
+import { ProfilePage } from './components/ProfilePage';
 import { SteamIdOnboarding } from './components/SteamIdOnboarding';
 import keycloak, { initializeKeycloak } from './keycloak';
 import { usePage } from './usePage';
@@ -96,11 +99,22 @@ function App() {
 
   // New users must finish onboarding before they can use the app: first consent, then
   // a Steam64 ID. The user-service decides the step (and enforces the order itself).
+  // The fallback scene behind the onboarding box, so a new user's first look has the same style.
   if (me.data.onboardingStep === 'consent') {
-    return <ConsentOnboarding />;
+    return (
+      <div className="relative isolate overflow-x-clip">
+        <MapScene mapName={null} />
+        <ConsentOnboarding />
+      </div>
+    );
   }
   if (me.data.onboardingStep === 'steam64_id') {
-    return <SteamIdOnboarding />;
+    return (
+      <div className="relative isolate overflow-x-clip">
+        <MapScene mapName={null} />
+        <SteamIdOnboarding />
+      </div>
+    );
   }
 
   // Realm roles come from the access token (realm_access.roles). Hide Keycloak's
@@ -112,8 +126,12 @@ function App() {
   );
   const username = user?.username ?? '';
 
-  return (
-    <div className="flex min-h-svh flex-col">
+  // relative isolate: the map pages place their scene (MapScene) absolutely at the top of this
+  // box, behind the content. overflow-x-clip: the full-width scene never adds a sideways scroll.
+  // Nothing between this box and the scene may be positioned, or the scene would end up in the
+  // narrow content column.
+  const app = (
+    <div className="relative isolate flex min-h-svh flex-col overflow-x-clip">
       <AppHeader
         // A map's details page belongs under Maps, and the demos tab under Matches, so those stay
         // marked in the header.
@@ -141,6 +159,11 @@ function App() {
           </>
         )}
 
+        {/* No header tab is marked here: the profile is reached from the account menu. */}
+        {page === 'profile' && me.data.steam64Id && (
+          <ProfilePage steam64Id={me.data.steam64Id} username={username} avatarUrl={me.data.avatarUrl} />
+        )}
+
         {page === 'settings' && (
           <div className="flex max-w-160 flex-col gap-6">
             <h1 className="text-3xl font-extrabold tracking-tight">Settings</h1>
@@ -154,7 +177,19 @@ function App() {
         )}
       </main>
     </div>
-  )
+  );
+
+  // The import state lives above the header and pages, so a running import survives switching
+  // pages. key: a new Steam64 ID starts with a fresh import state. The ID is always set here
+  // (onboarding is done); without one there are no stats to import.
+  if (!me.data.steam64Id) {
+    return app;
+  }
+  return (
+    <ImportProvider key={me.data.steam64Id} steam64Id={me.data.steam64Id} deletingAccount={deletingAccount}>
+      {app}
+    </ImportProvider>
+  );
 }
 
 export default App

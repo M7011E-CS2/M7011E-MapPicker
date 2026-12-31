@@ -13,7 +13,7 @@ interface AppHeaderProps {
 
 const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
 
-/** Top bar: app name, the main pages, and an account menu (Settings, Log out). */
+/** Top bar: app name, the main pages, and an account menu (Your profile, Settings, Log out). */
 export function AppHeader({ page, onNavigate, username, avatarUrl }: AppHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null) // the button and the menu together
@@ -55,11 +55,14 @@ export function AppHeader({ page, onNavigate, username, avatarUrl }: AppHeaderPr
     `rounded-sm border-b-2 px-3 pt-5 pb-4.5 ${focusRing} ${
       page === target
         ? 'border-accent font-semibold text-text'
-        : 'border-transparent font-medium text-muted hover:text-text'
+        : // Lighter than text-muted: the header is see-through, with a scene behind it.
+          'border-transparent font-medium text-[#c9ced9] hover:text-text'
     }`
 
   return (
-    <header className="border-b border-border bg-elevated">
+    // See-through, so a map's scene shows behind it. relative z-20: the header and its account
+    // menu lie above the panels.
+    <header className="relative z-20 border-b border-white/8 bg-[rgb(11_13_18/0.66)]">
       <div className="mx-auto flex min-h-16 max-w-280 flex-wrap items-center gap-x-8 gap-y-2 px-6">
         <a
           href={pageHref('maps')}
@@ -115,6 +118,14 @@ export function AppHeader({ page, onNavigate, username, avatarUrl }: AppHeaderPr
                 <p className="px-3 pt-2 pb-2.5 font-bold break-words">{username}</p>
                 {/* Below 640 px the header bar has no room for the ranks, so they are shown here. */}
                 <PlayerRanks placement="menu" />
+                <a
+                  href={pageHref('profile')}
+                  onClick={event => handleLinkClick(event, 'profile')}
+                  aria-current={page === 'profile' ? 'page' : undefined}
+                  className={`block rounded-lg px-3 py-2.75 font-medium hover:bg-card ${focusRing}`}
+                >
+                  Your profile
+                </a>
                 <a
                   href={pageHref('settings')}
                   onClick={event => handleLinkClick(event, 'settings')}

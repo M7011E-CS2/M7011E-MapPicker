@@ -1,113 +1,16 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
-import { ApiError } from '../api/client'
-import { mapStatsQuery, statsKeys, statsProfileQuery } from '../api/stats'
-import { importErrorMessage, requestImport } from '../api/users'
+import { useQuery } from '@tanstack/react-query'
+import { mapStatsQuery, statsProfileQuery } from '../api/stats'
+import { useImportState, type ImportState } from '../importState'
 import { MIN_MATCHES, mapLabel, rankMaps } from '../maps'
 import { MapBanner } from './MapBanner'
+import { MapScene } from './MapScene'
 import { MapTable } from './MapTable'
 import { PerformanceSection } from './PerformanceSection'
 
-/** After "Import again", ask for fresh stats this often, for at most this long. */
-const IMPORT_POLL_MS = 5_000
-const IMPORT_POLL_DURATION_MS = 60_000
-/**
- * leetify-service sends the profile and the matches as two separate events, so a new profile
- * can arrive before the matches are stored. Keep polling this long after the profile changes.
- */
-const IMPORT_SETTLE_MS = 10_000
-
 const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
 const primaryButton = `min-h-11 cursor-pointer rounded-lg bg-accent px-5 font-semibold text-white hover:bg-accent-hover disabled:cursor-default disabled:opacity-60 ${focusRing}`
-const secondaryButton = `min-h-11 cursor-pointer rounded-lg border border-border px-3.5 text-sm font-semibold text-text hover:bg-card disabled:cursor-default disabled:opacity-60 ${focusRing}`
-
-/**
- * Asks user-service for an import. 429 means an import was requested less than a minute ago
- * (user-service's cooldown), so one is almost certainly still running: not an error for us.
- * We wait for that one exactly like for a new one.
- */
-async function startOrJoinImport(): Promise<'started' | 'already-running'> {
-  try {
-    await requestImport()
-    return 'started'
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 429) {
-      return 'already-running'
-    }
-    throw error
-  }
-}
-
-/**
- * Starts a Leetify import. The import runs in the background (user-service publishes an event,
- * leetify-service fetches, stats-service stores), so we can't wait for the request. Instead,
- * after a successful request, refetch the stats every 5 s:
- * - The import is finished when the profile's `updatedAt` changes (stats-service sets it on every
- *   import), plus a short wait for the matches.
- * - After 60 s without a change, stop and say so.
- *
- * `updatedAt`: the current import time, undefined/null if nothing is imported yet.
- */
-function useImport(updatedAt: string | null | undefined) {
-  const queryClient = useQueryClient()
-  // When the last import was started; a new value restarts the polling. null = never started.
-  const [startedAt, setStartedAt] = useState<number | null>(null)
-  // The import time when the button was clicked, to notice when it changes.
-  const [updatedAtBefore, setUpdatedAtBefore] = useState<string | null>(null)
-  const [outcome, setOutcome] = useState<'finished' | 'timed-out' | null>(null)
-
-  // True when the click found an import that was already running (see startOrJoinImport).
-  const [joinedRunningImport, setJoinedRunningImport] = useState(false)
-
-  const mutation = useMutation({
-    mutationFn: startOrJoinImport,
-    onSuccess: result => {
-      setJoinedRunningImport(result === 'already-running')
-      setUpdatedAtBefore(updatedAt ?? null)
-      setOutcome(null)
-      setStartedAt(Date.now())
-    },
-  })
-
-  const polling = startedAt !== null && outcome === null
-  const profileChanged = polling && updatedAt != null && updatedAt !== updatedAtBefore
-
-  // Refetch every 5 s while polling; give up after 60 s.
-  useEffect(() => {
-    if (!polling) return
-    // statsKeys.all covers the maps, recent matches and profile queries.
-    const refresh = () => queryClient.invalidateQueries({ queryKey: statsKeys.all })
-    const interval = window.setInterval(refresh, IMPORT_POLL_MS)
-    const giveUp = window.setTimeout(() => setOutcome('timed-out'), IMPORT_POLL_DURATION_MS)
-    // Runs when polling stops, restarts, or the page unmounts: no timer is left behind.
-    return () => {
-      window.clearInterval(interval)
-      window.clearTimeout(giveUp)
-    }
-  }, [polling, startedAt, queryClient])
-
-  // The profile changed: wait a little for the matches, refetch one last time, and finish.
-  useEffect(() => {
-    if (!profileChanged) return
-    const finish = window.setTimeout(() => {
-      queryClient.invalidateQueries({ queryKey: statsKeys.all })
-      setOutcome('finished')
-    }, IMPORT_SETTLE_MS)
-    return () => window.clearTimeout(finish)
-  }, [profileChanged, queryClient])
-
-  return {
-    start: () => mutation.mutate(),
-    /** The request is on its way, or the import is running in the background. */
-    busy: mutation.isPending || polling,
-    starting: mutation.isPending,
-    joinedRunningImport,
-    error: mutation.isError ? importErrorMessage(mutation.error) : null,
-    outcome,
-  }
-}
-
-type ImportState = ReturnType<typeof useImport>
+// Raised and grey, so it is easy to tell from the pink primary button.
+const secondaryButton = `min-h-11 cursor-pointer rounded-[9px] bg-[#232938] px-4 text-sm font-semibold text-text shadow-[inset_0_1px_0_rgb(255_255_255/0.1),0_4px_10px_-4px_#000] hover:bg-[#2b3244] disabled:cursor-default disabled:opacity-60 ${focusRing}`
 
 /**
  * A bar that moves while we don't know how long something takes. role="progressbar" without
@@ -118,7 +21,7 @@ function ImportProgressBar() {
     <div
       role="progressbar"
       aria-label="Importing matches"
-      className="h-1.5 w-full max-w-72 overflow-hidden rounded-full bg-border"
+      className="well h-1.5 w-full max-w-72 overflow-hidden"
     >
       <div className="h-full w-2/5 animate-indeterminate rounded-full bg-accent motion-reduce:w-full motion-reduce:animate-none" />
     </div>
@@ -128,7 +31,9 @@ function ImportProgressBar() {
 /** The import button, plus a progress bar and a status line that screen readers announce. */
 function ImportButton({ state, label, primary }: { state: ImportState; label: string; primary: boolean }) {
   let message = ''
-  if (state.starting) message = 'Starting the import…'
+  // Automatic: one quiet line while it runs. Its errors and time-out are already null.
+  if (state.automatic && state.busy) message = 'Checking for new matches…'
+  else if (state.starting) message = 'Starting the import…'
   else if (state.busy && state.joinedRunningImport)
     message = 'An import is already running. The numbers update when it is done…'
   else if (state.busy) message = 'Importing your matches from Leetify…'
@@ -160,7 +65,8 @@ function ImportButton({ state, label, primary }: { state: ImportState; label: st
 /** Leetify's developer guidelines require this wherever their data is shown. */
 function LeetifyAttribution() {
   return (
-    <p className="mt-8 text-sm text-muted">
+    // Lighter than text-muted, as this line can lie near the bottom of the scene.
+    <p className="mt-8 text-sm text-[#c3c8d4]">
       <a
         href="https://leetify.com/"
         target="_blank"
@@ -180,7 +86,8 @@ export function MapsPage({ steam64Id }: { steam64Id: string }) {
   // null = nothing imported yet. Only used for the import time, so a failure just hides it.
   const profile = useQuery(statsProfileQuery(steam64Id))
   const updatedAt = profile.data?.updatedAt
-  const importState = useImport(updatedAt)
+  // From ImportProvider in App, so a running import survives switching pages.
+  const importState = useImportState()
 
   if (maps.isPending) {
     return (
@@ -211,7 +118,9 @@ export function MapsPage({ steam64Id }: { steam64Id: string }) {
   if (maps.data.length === 0) {
     return (
       <>
-        <section className="flex flex-col items-start gap-4 rounded-2xl bg-card px-6 py-7 lg:p-10">
+        {/* No map to show yet: the neutral fallback scene. */}
+        <MapScene mapName={null} short />
+        <section className="panel mt-16 flex flex-col items-start gap-4 px-6 py-7 lg:p-10">
           <h1 className="text-3xl font-extrabold tracking-tight">No matches imported yet</h1>
           <p className="max-w-[48ch] text-muted">
             Import your matches from Leetify to see your win rate on every map and which map to play.
@@ -236,7 +145,8 @@ export function MapsPage({ steam64Id }: { steam64Id: string }) {
   if (ranked.length === 0) {
     return (
       <>
-        <section className="flex flex-col items-start gap-4 rounded-2xl bg-card px-6 py-7 lg:p-10">
+        <MapScene mapName={null} short />
+        <section className="panel mt-16 flex flex-col items-start gap-4 px-6 py-7 lg:p-10">
           <h1 className="text-3xl font-extrabold tracking-tight">
             Play {MIN_MATCHES} matches on a map to get a recommendation
           </h1>
@@ -260,6 +170,8 @@ export function MapsPage({ steam64Id }: { steam64Id: string }) {
 
   return (
     <>
+      {/* The recommended map's scene, behind the banner and the top of the first panel. */}
+      <MapScene mapName={ranked[0].mapName} />
       {/* Separate siblings with a gap, so another section can go between them later. */}
       <div className="flex flex-col gap-11">
         <MapBanner steam64Id={steam64Id} map={ranked[0]} />

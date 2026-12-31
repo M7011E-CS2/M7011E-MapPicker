@@ -8,6 +8,8 @@ interface MapFormChartProps {
   average: number | null | undefined
   /** e.g. "Inferno", for the text and the aria-label. */
   label: string
+  /** The map's own colour, for the dashed average line. */
+  averageColour: string
 }
 
 // Geometry in viewBox units; the SVG scales to its box (at least 760 px wide).
@@ -36,7 +38,7 @@ function tickStep(span: number): number {
  * One bar per match, oldest to newest. Height = Leetify Rating (× 100, the scale Leetify shows),
  * up from the zero line when positive, down when negative. Colour AND letter show the result.
  */
-export function MapFormChart({ matches, average, label }: MapFormChartProps) {
+export function MapFormChart({ matches, average, label, averageColour }: MapFormChartProps) {
   // Work in Leetify's display units (+7.12), so the ticks are round numbers.
   const ratings = matches.map(match => match.leetifyRating * 100)
   const averageValue = average != null && Number.isFinite(average) ? average * 100 : null
@@ -67,8 +69,9 @@ export function MapFormChart({ matches, average, label }: MapFormChartProps) {
     (averageValue === null ? '' : ` Your ${label} average is ${formatRating(average)}.`)
 
   return (
-    <div className="rounded-xl bg-elevated p-6">
-      <p className="mb-4 text-text/80">
+    // The panel around it (with the heading) is in MapDetailPage; the chart itself is sunken.
+    <div>
+      <p className="mt-1.5 mb-4.5 text-text/80">
         Leetify Rating, oldest to newest.
         {averageValue !== null && ` The dashed line is your ${label} average, ${formatRating(average)}.`}
       </p>
@@ -77,7 +80,7 @@ export function MapFormChart({ matches, average, label }: MapFormChartProps) {
         role="region"
         aria-label="Chart, scrolls sideways"
         tabIndex={0}
-        className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-accent"
+        className="well overflow-x-auto px-2.5 pt-3.5 pb-1.5 focus-visible:outline-2 focus-visible:outline-accent"
       >
         <svg
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
@@ -89,7 +92,7 @@ export function MapFormChart({ matches, average, label }: MapFormChartProps) {
             <g key={value}>
               <path
                 d={`M${PLOT.left} ${toY(value)}H${PLOT.right}`}
-                stroke={value === 0 ? '#7b8398' : 'var(--color-border)'}
+                stroke={value === 0 ? '#7b8398' : '#232938'}
               />
               <text x={PLOT.left - 8} y={toY(value) + 5} textAnchor="end" fontSize="14" fill="var(--color-muted)">
                 {formatSignedTick(value)}
@@ -117,9 +120,9 @@ export function MapFormChart({ matches, average, label }: MapFormChartProps) {
           {averageValue !== null && (
             <path
               d={`M${PLOT.left} ${toY(averageValue)}H${PLOT.right}`}
-              stroke="var(--color-text)"
-              strokeWidth="1.5"
-              strokeDasharray="5 5"
+              stroke={averageColour}
+              strokeWidth="2"
+              strokeDasharray="6 5"
             />
           )}
         </svg>

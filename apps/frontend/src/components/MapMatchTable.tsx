@@ -40,11 +40,11 @@ export function MapMatchTable({ matches, totalMatches, label }: MapMatchTablePro
         role="region"
         aria-labelledby="map-matches-heading"
         tabIndex={0}
-        className="overflow-x-auto rounded-xl bg-elevated focus-visible:outline-2 focus-visible:outline-accent"
+        className="panel overflow-x-auto focus-visible:outline-2 focus-visible:outline-accent"
       >
         <table className="w-full min-w-195 text-base tabular-nums">
           <thead>
-            <tr className="border-b border-border">
+            <tr className="border-b border-raised-border">
               <th scope="col" className={`${headCell} w-[19%] pl-6 text-left`}>Date</th>
               <th scope="col" className={`${headCell} w-[19%] text-left`}>Result</th>
               <th scope="col" className={`${headCell} w-[14%] text-right`}>Leetify Rating</th>
@@ -59,7 +59,7 @@ export function MapMatchTable({ matches, totalMatches, label }: MapMatchTablePro
             {rows.map(match => {
               const result = MATCH_RESULT[match.outcome]
               return (
-                <tr key={match.matchId} className="border-b border-card-hover last:border-b-0">
+                <tr key={match.matchId} className="border-b border-raised-border last:border-b-0 hover:bg-white/3">
                   <th scope="row" className="py-3.25 pr-3 pl-6 text-left font-medium whitespace-nowrap">
                     {formatDate(match.finishedAt)}
                   </th>
@@ -89,7 +89,7 @@ export function MapMatchTable({ matches, totalMatches, label }: MapMatchTablePro
             setShowAll(true)
             tableRegion.current?.focus()
           }}
-          className="mt-4 min-h-11 cursor-pointer rounded-lg border border-border px-4.5 font-semibold hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          className="mt-4 min-h-11 cursor-pointer rounded-[9px] bg-[#232938] px-4.5 font-semibold shadow-[inset_0_1px_0_rgb(255_255_255/0.1),0_4px_10px_-4px_#000] hover:bg-[#2b3244] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
           {buttonText}
         </button>

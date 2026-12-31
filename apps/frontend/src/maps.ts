@@ -1,4 +1,4 @@
-import type { MapStats, Match } from './api/stats'
+import type { CompetitiveRank, MapStats, Match, ProfileSnapshot } from './api/stats'
 
 // Pure helpers for the Maps page: no React, no fetching.
 
@@ -50,6 +50,33 @@ export function formatRating(value: number | null | undefined): string {
   }
   // A real minus sign (−), like the mockups, not a hyphen.
   return `${hundredths > 0 ? '+' : '−'}${Math.abs(hundredths).toFixed(2)}`
+}
+
+// Leetify uses three different scales, so each kind of number has its own formatter:
+// - aim, positioning, utility: 0–100 already → formatSkillScore, one decimal ("78.4").
+// - clutch, opening, ctLeetify, tLeetify (and match ratings): raw, e.g. 0.14, which Leetify's
+//   app shows as "+14.00" → formatRating (× 100).
+// - ranks.leetify: already on the display scale, e.g. 2.68 → formatLeetifyRank, NOT × 100.
+// We only change how a number is written, never the number itself.
+
+/** A 0–100 skill score (aim, positioning, utility) with one decimal: "78.4". */
+export function formatSkillScore(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return NO_VALUE
+  }
+  return value.toFixed(1)
+}
+
+/** ranks.leetify, already on Leetify's display scale: "+2.68", "−0.40" (real minus sign), no × 100. */
+export function formatLeetifyRank(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return NO_VALUE
+  }
+  const rounded = Math.round(value * 100) / 100
+  if (rounded === 0) {
+    return '0.00'
+  }
+  return `${rounded > 0 ? '+' : '−'}${Math.abs(rounded).toFixed(2)}`
 }
 
 /** Axis tick for a rating axis (× 100 units): "+4", "0", "−2" (real minus sign). */
@@ -184,4 +211,64 @@ export function joinMatchPages(pages: Match[][]): Match[] {
     }
   }
   return result
+}
+
+/** CS2 Competitive skill groups, lowest first: rank 1 is SKILL_GROUPS[0]. Text only, no images. */
+const SKILL_GROUPS = [
+  'Silver I',
+  'Silver II',
+  'Silver III',
+  'Silver IV',
+  'Silver Elite',
+  'Silver Elite Master',
+  'Gold Nova I',
+  'Gold Nova II',
+  'Gold Nova III',
+  'Gold Nova Master',
+  'Master Guardian I',
+  'Master Guardian II',
+  'Master Guardian Elite',
+  'Distinguished Master Guardian',
+  'Legendary Eagle',
+  'Legendary Eagle Master',
+  'Supreme Master First Class',
+  'The Global Elite',
+]
+
+/** The skill group's name for a rank 1–18. null for anything else (0 = no rank yet). */
+function skillGroupName(rank: number): string | null {
+  if (!Number.isInteger(rank) || rank < 1 || rank > SKILL_GROUPS.length) {
+    return null
+  }
+  return SKILL_GROUPS[rank - 1]
+}
+
+/** Maps with a known skill group, highest rank first (then by map name), with the group's name. */
+export function mapRanksHighestFirst(ranks: CompetitiveRank[]): { mapName: string; rank: number; name: string }[] {
+  const named = ranks.flatMap(({ mapName, rank }) => {
+    const name = skillGroupName(rank)
+    return name === null ? [] : [{ mapName, rank, name }]
+  })
+  return named.sort((a, b) => b.rank - a.rank || mapLabel(a.mapName).localeCompare(mapLabel(b.mapName)))
+}
+
+/** A calendar day in the user's own time zone, e.g. "2026-12-31", for grouping. */
+function localDayKey(iso: string): string {
+  const date = new Date(iso)
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`
+}
+
+/**
+ * One snapshot per day, for the progress chart. The history has one entry per import, so an
+ * active day can have many: keep the last one of each day, in the user's own time zone.
+ * Oldest first, whatever order the input is in.
+ */
+export function lastSnapshotPerDay(history: ProfileSnapshot[]): ProfileSnapshot[] {
+  const sorted = [...history].sort((a, b) => new Date(a.takenAt).getTime() - new Date(b.takenAt).getTime())
+  // A Map keeps the order in which each day was first seen; a later snapshot replaces the value.
+  const byDay = new Map<string, ProfileSnapshot>()
+  for (const snapshot of sorted) {
+    byDay.set(localDayKey(snapshot.takenAt), snapshot)
+  }
+  return [...byDay.values()]
 }

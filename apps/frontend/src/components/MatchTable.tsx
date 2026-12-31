@@ -12,6 +12,7 @@ import {
   mapLabel,
 } from '../maps'
 import { followLink, pageHref } from '../usePage'
+import { MapThumb } from './MapThumb'
 
 interface MatchTableProps {
   /** The loaded matches, newest first. */
@@ -35,11 +36,11 @@ export function MatchTable({ matches, regionRef }: MatchTableProps) {
       role="region"
       aria-label="All matches"
       tabIndex={0}
-      className="overflow-x-auto rounded-xl bg-elevated focus-visible:outline-2 focus-visible:outline-accent"
+      className="panel overflow-x-auto focus-visible:outline-2 focus-visible:outline-accent"
     >
       <table className="w-full min-w-240 text-base tabular-nums">
         <thead>
-          <tr className="border-b border-border">
+          <tr className="border-b border-raised-border">
             <th scope="col" className={`${headCell} w-[17%] pl-6 text-left`}>Date</th>
             <th scope="col" className={`${headCell} w-[13%] text-left`}>Map</th>
             <th scope="col" className={`${headCell} w-[15%] text-left`}>Result</th>
@@ -54,19 +55,23 @@ export function MatchTable({ matches, regionRef }: MatchTableProps) {
           {matches.map(match => {
             const result = MATCH_RESULT[match.outcome]
             return (
-              <tr key={match.matchId} className="border-b border-card-hover last:border-b-0">
+              <tr key={match.matchId} className="border-b border-raised-border last:border-b-0 hover:bg-white/3">
                 <th scope="row" className="py-3.25 pr-3 pl-6 text-left font-medium whitespace-nowrap">
                   {formatDate(match.finishedAt)}{' '}
                   <span className="font-normal text-muted">{formatTime(match.finishedAt)}</span>
                 </th>
                 <td className="px-3 py-3.25 font-bold whitespace-nowrap">
-                  <a
-                    href={pageHref('map', match.mapName)}
-                    onClick={event => followLink(event, 'map', match.mapName)}
-                    className={mapLinkClass}
-                  >
-                    {mapLabel(match.mapName)}
-                  </a>
+                  {/* The map's small picture before its name. Decorative: the name is the link. */}
+                  <span className="flex items-center gap-3">
+                    <MapThumb mapName={match.mapName} size="small" />
+                    <a
+                      href={pageHref('map', match.mapName)}
+                      onClick={event => followLink(event, 'map', match.mapName)}
+                      className={mapLinkClass}
+                    >
+                      {mapLabel(match.mapName)}
+                    </a>
+                  </span>
                 </td>
                 <td className="px-3 py-3.25 whitespace-nowrap">
                   <b className={result.className}>{result.word}</b> {match.roundsWon}–{match.roundsLost}

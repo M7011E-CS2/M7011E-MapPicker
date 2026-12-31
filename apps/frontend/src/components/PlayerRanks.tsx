@@ -66,33 +66,69 @@ const FACEIT_RING_TRACK = '#3a4152'
 // en-US: always "17,240", the way these ratings are usually written.
 const formatRank = (value: number) => value.toLocaleString('en-US')
 
-function PremierPlate({ rating }: { rating: number }) {
+/**
+ * small: the header and the account menu. large: the top of the profile page.
+ * Only the sizes differ; the tiers and colours are the same.
+ */
+type RankSize = 'small' | 'large'
+
+const PREMIER_SIZE: Record<RankSize, { plate: string; term: string; value: string; bar: string }> = {
+  small: {
+    plate: 'min-w-21 rounded-lg px-3 pt-1.25 pb-2',
+    term: 'text-xs',
+    value: 'text-lg tracking-tight',
+    bar: 'h-1',
+  },
+  large: {
+    plate: 'min-w-37.5 rounded-xl px-5 pt-3 pb-4.5',
+    term: '',
+    value: 'mt-0.5 text-[32px] tracking-tight',
+    bar: 'h-1.5',
+  },
+}
+
+/** The Premier rating on its tier colour. A dt/dd pair: render it inside a <dl>. */
+export function PremierPlate({ rating, size = 'small' }: { rating: number; size?: RankSize }) {
   const { tier, progress } = premierTier(rating)
+  const classes = PREMIER_SIZE[size]
   return (
     <div
-      className="relative min-w-21 overflow-hidden rounded-lg px-3 pt-1.25 pb-2 leading-tight"
+      className={`relative overflow-hidden leading-tight ${classes.plate}`}
       style={{ backgroundColor: tier.background }}
     >
-      <dt className="text-xs" style={{ color: tier.label }}>
+      <dt className={classes.term} style={{ color: tier.label }}>
         Premier
       </dt>
-      <dd className="text-lg font-extrabold tracking-tight tabular-nums" style={{ color: tier.number }}>
+      <dd className={`font-extrabold tabular-nums ${classes.value}`} style={{ color: tier.number }}>
         {formatRank(rating)}
       </dd>
       {/* Progress to the next tier, along the bottom edge. Decoration: the number says it all. */}
-      <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1" style={{ backgroundColor: tier.track }}>
+      <span
+        aria-hidden="true"
+        className={`absolute inset-x-0 bottom-0 ${classes.bar}`}
+        style={{ backgroundColor: tier.track }}
+      >
         <span className="block h-full" style={{ width: `${progress * 100}%`, backgroundColor: tier.bar }} />
       </span>
     </div>
   )
 }
 
-/** A ring with the level in it, then the Elo. The ring is decoration, so the level is also in the text. */
-function FaceitRank({ level, elo }: { level: number; elo: number | null }) {
+const FACEIT_SIZE: Record<RankSize, { box: string; ring: string; term: string; value: string }> = {
+  small: { box: 'gap-2.5', ring: 'size-8', term: 'text-xs', value: 'font-bold' },
+  large: { box: 'gap-3.5', ring: 'size-15', term: '', value: 'mt-0.5 text-[28px] font-extrabold tracking-tight' },
+}
+
+/**
+ * A ring with the level in it, then the Elo. The ring is decoration, so the level is also in the
+ * text. A dt/dd pair: render it inside a <dl>.
+ */
+export function FaceitRank({ level, elo, size = 'small' }: { level: number; elo: number | null; size?: RankSize }) {
   const filled = Math.min(FACEIT_MAX_LEVEL, Math.max(0, level))
+  const classes = FACEIT_SIZE[size]
   return (
-    <div className="flex items-center gap-2.5">
-      <svg viewBox="0 0 36 36" className="size-8 flex-none" aria-hidden="true">
+    <div className={`flex items-center ${classes.box}`}>
+      <svg viewBox="0 0 36 36" className={`flex-none ${classes.ring}`} aria-hidden="true">
         <circle cx="18" cy="18" r="15" fill="none" stroke={FACEIT_RING_TRACK} strokeWidth="3" />
         {/* pathLength 10: the dash is simply `level` long out of 10. Starts at the top. */}
         <circle
@@ -111,8 +147,8 @@ function FaceitRank({ level, elo }: { level: number; elo: number | null }) {
         </text>
       </svg>
       <div className="leading-tight">
-        <dt className="text-xs text-muted">FACEIT</dt>
-        <dd className="font-bold tabular-nums">
+        <dt className={`text-muted ${classes.term}`}>FACEIT</dt>
+        <dd className={`tabular-nums ${classes.value}`}>
           {elo === null ? (
             `Level ${level}`
           ) : (

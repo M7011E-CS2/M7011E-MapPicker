@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { mapMatchesQuery, mapStatsQuery, type MapStats } from '../api/stats'
 import { NO_VALUE, formatDate, formatRating, mapLabel, overallStats } from '../maps'
+import { mapTheme } from '../mapThemes'
 import { followLink, pageHref } from '../usePage'
-import { MapArt } from './MapArt'
 import { MapFormChart } from './MapFormChart'
 import { MapMatchTable } from './MapMatchTable'
+import { MapScene } from './MapScene'
 
 interface MapDetailPageProps {
   steam64Id: string
@@ -35,7 +36,7 @@ function AllMapsLink() {
     <a
       href={pageHref('maps')}
       onClick={event => followLink(event, 'maps')}
-      className={`inline-block rounded-sm py-2.5 font-semibold text-text/80 hover:text-text ${focusRing}`}
+      className={`inline-block rounded-sm py-2.5 font-semibold text-[#e3e6ed] hover:text-text ${focusRing}`}
     >
       <span aria-hidden="true">‹ </span>All maps
     </a>
@@ -58,12 +59,17 @@ function LeetifyAttribution() {
   )
 }
 
-/** One of the five numbers: this map's value, and the same number over all maps under it. */
-function StatItem({ term, value, overall }: { term: string; value: string; overall: string }) {
+/**
+ * One of the five numbers: this map's value, and the same number over all maps under it.
+ * `colour`: only the rating is drawn in the map's own colour; the others stay white.
+ */
+function StatItem({ term, value, overall, colour }: { term: string; value: string; overall: string; colour?: string }) {
   return (
     <div>
       <dt className="text-muted">{term}</dt>
-      <dd className="mt-0.5 text-[34px] leading-tight font-extrabold tracking-tight">{value}</dd>
+      <dd className="mt-0.5 text-4xl leading-tight font-extrabold tracking-[-0.03em]" style={{ color: colour }}>
+        {value}
+      </dd>
       {/* Hidden when there is nothing to compare with. */}
       {overall !== NO_VALUE && <dd className="mt-1 text-sm text-muted">{overall} on all maps</dd>}
     </div>
@@ -75,13 +81,15 @@ function MapNumbers({ map, allMaps }: { map: MapStats; allMaps: MapStats[] }) {
   const overall = overallStats(allMaps)
   return (
     <>
-      {/* Two per row on a phone, as many as fit from sm up. */}
-      <dl className="mt-5 grid grid-cols-2 gap-x-8 gap-y-6 rounded-xl bg-elevated px-7 py-6 sm:grid-cols-[repeat(auto-fit,minmax(120px,1fr))]">
+      {/* A raised panel that overlaps the bottom of the scene. Two per row on a phone, as many as
+          fit from sm up. */}
+      <dl className="panel mt-24 grid grid-cols-2 gap-x-8 gap-y-6 px-7 py-6.5 sm:grid-cols-[repeat(auto-fit,minmax(120px,1fr))]">
         <StatItem term="Win rate" value={formatPercent(map.winrate)} overall={formatPercent(overall.winrate)} />
         <StatItem
           term="Leetify Rating"
           value={formatRating(map.averageLeetifyRating)}
           overall={formatRating(overall.averageLeetifyRating)}
+          colour={mapTheme(map.mapName).accent}
         />
         <StatItem
           term="K/D"
@@ -158,23 +166,17 @@ export function MapDetailPage({ steam64Id, mapName }: MapDetailPageProps) {
 
   return (
     <>
-      <div className="-mt-4 mb-2">
+      {/* The map's own scene; the text below stands directly on it. */}
+      <MapScene mapName={map.mapName} />
+      <div className="-mt-4">
         <AllMapsLink />
       </div>
 
-      <section className="flex flex-wrap overflow-hidden rounded-2xl bg-card">
-        <div className="flex basis-full flex-col justify-center gap-3 px-6 py-7 lg:flex-1 lg:basis-110 lg:px-10 lg:py-9">
-          <h1 className="text-[44px] leading-[1.02] font-extrabold tracking-tighter lg:text-6xl">{label}</h1>
-          <p className="text-lg text-text/80">
-            {map.wins} won, {map.losses} lost and {map.ties} tied in {map.matches} matches.
-          </p>
-          <p className="text-muted">Last played {formatDate(map.lastPlayedAt)}</p>
-        </div>
-        {/* At least 380 × 300 from lg (taller with the text), so the roof and sun are not cropped; full width and 200 px high below. */}
-        <div className="relative h-50 shrink-0 basis-full lg:h-auto lg:min-h-75 lg:basis-95 lg:self-stretch">
-          <MapArt mapName={map.mapName} className="absolute inset-0 h-full w-full" />
-        </div>
-      </section>
+      <h1 className="mt-14 text-[56px] leading-[0.95] font-extrabold tracking-[-0.05em] sm:text-[92px]">{label}</h1>
+      <p className="mt-4.5 text-[19px] text-[#e3e6ed]">
+        {map.wins} won, {map.losses} lost and {map.ties} tied in {map.matches} matches.
+      </p>
+      <p className="mt-1.5 text-[#c3c8d4]">Last played {formatDate(map.lastPlayedAt)}</p>
 
       <MapNumbers map={map} allMaps={maps.data} />
 
@@ -196,11 +198,16 @@ export function MapDetailPage({ steam64Id, mapName }: MapDetailPageProps) {
       )}
       {matches.data !== undefined && matches.data.length > 0 && (
         <div className="mt-11 flex flex-col gap-11">
-          <section>
-            <h2 className="mb-3.5 text-2xl font-bold tracking-tight">
+          <section className="panel px-7 pt-6.5 pb-5.5">
+            <h2 className="text-2xl font-bold tracking-tight">
               {formMatches.length === 1 ? 'Your last match' : `Your last ${formMatches.length} matches`}
             </h2>
-            <MapFormChart matches={formMatches} average={map.averageLeetifyRating} label={label} />
+            <MapFormChart
+              matches={formMatches}
+              average={map.averageLeetifyRating}
+              label={label}
+              averageColour={mapTheme(map.mapName).accent}
+            />
           </section>
           <MapMatchTable matches={matches.data} totalMatches={map.matches} label={label} />
         </div>

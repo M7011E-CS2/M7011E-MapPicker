@@ -1,7 +1,9 @@
 import { Fragment, type ReactNode } from 'react'
 import type { MapStats } from '../api/stats'
 import { MIN_MATCHES, NO_VALUE, formatRating, mapLabel } from '../maps'
+import { mapTheme } from '../mapThemes'
 import { followLink, pageHref } from '../usePage'
+import { MapThumb } from './MapThumb'
 
 interface MapTableProps {
   /** Ranked maps, best first (from rankMaps). */
@@ -39,7 +41,23 @@ function MapLink({ mapName }: { mapName: string }) {
     </a>
   )
 }
-const bodyCell = 'px-3 py-3.75 text-right'
+
+/** In the table: the map's picture and its name, both inside one link. */
+function MapLinkWithThumb({ mapName }: { mapName: string }) {
+  return (
+    <a
+      href={pageHref('map', mapName)}
+      onClick={event => followLink(event, 'map', mapName)}
+      className="group flex items-center gap-4 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+    >
+      <MapThumb mapName={mapName} />
+      <span className="underline decoration-[#565e72] underline-offset-[5px] group-hover:decoration-current">
+        {mapLabel(mapName)}
+      </span>
+    </a>
+  )
+}
+const bodyCell = 'px-3 py-3 text-right'
 
 /** Every ranked map with its win rate and stats, best first. */
 export function MapTable({ ranked, unranked, actions }: MapTableProps) {
@@ -57,13 +75,13 @@ export function MapTable({ ranked, unranked, actions }: MapTableProps) {
         role="region"
         aria-labelledby="maps-table-heading"
         tabIndex={0}
-        className="overflow-x-auto rounded-xl bg-elevated focus-visible:outline-2 focus-visible:outline-accent"
+        className="panel overflow-x-auto focus-visible:outline-2 focus-visible:outline-accent"
       >
         <table className="w-full min-w-215 text-base tabular-nums">
           <thead>
-            <tr className="border-b border-border">
-              <th scope="col" className={`${headCell} w-[20%] pl-6 text-left`}>Map</th>
-              <th scope="col" className={`${headCell} w-[26%] text-left`}>Win rate</th>
+            <tr className="border-b border-raised-border">
+              <th scope="col" className={`${headCell} w-[24%] pl-5 text-left`}>Map</th>
+              <th scope="col" className={`${headCell} w-[22%] text-left`}>Win rate</th>
               <th scope="col" className={`${headCell} w-[15%] text-right`}>Won, lost, tied</th>
               <th scope="col" className={`${headCell} w-[12%] text-right`}>Leetify Rating</th>
               <th scope="col" className={`${headCell} w-[9%] text-right`}>K/D</th>
@@ -72,20 +90,22 @@ export function MapTable({ ranked, unranked, actions }: MapTableProps) {
             </tr>
           </thead>
           <tbody>
-            {ranked.map((map, index) => {
+            {ranked.map(map => {
               const winPercent = Math.round(map.winrate * 100)
-              // The recommended (first) map is pink, the others grey.
-              const barColour = index === 0 ? 'bg-accent' : 'bg-muted'
               return (
-                <tr key={map.mapName} className="border-b border-card-hover last:border-b-0">
-                  <th scope="row" className="py-3.75 pr-3 pl-6 text-left font-bold">
-                    <MapLink mapName={map.mapName} />
+                <tr key={map.mapName} className="border-b border-raised-border last:border-b-0 hover:bg-white/3">
+                  <th scope="row" className="py-3 pr-3 pl-5 text-left font-bold">
+                    <MapLinkWithThumb mapName={map.mapName} />
                   </th>
-                  <td className="px-3 py-3.75">
+                  <td className="px-3 py-3">
                     <div className="flex items-center gap-3.5">
                       <b className="w-10">{winPercent}%</b>
-                      <span aria-hidden="true" className="h-2 flex-1 rounded bg-border">
-                        <span className={`block h-2 rounded ${barColour}`} style={{ width: `${winPercent}%` }} />
+                      {/* A sunken track with a bar in the map's own colour. The number says it all. */}
+                      <span aria-hidden="true" className="well h-2.5 flex-1">
+                        <span
+                          className="block h-2.5 rounded-[5px] shadow-[inset_0_1px_0_rgb(255_255_255/0.3)]"
+                          style={{ width: `${winPercent}%`, backgroundColor: mapTheme(map.mapName).accent }}
+                        />
                       </span>
                     </div>
                   </td>

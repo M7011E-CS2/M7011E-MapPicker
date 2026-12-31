@@ -63,13 +63,42 @@ export interface Match {
   multi5k: number | null
 }
 
+/** The player's CS2 Competitive skill group on one map (stats-service's CompetitiveRankResponse). */
+export interface CompetitiveRank {
+  mapName: string
+  /** Skill group as Leetify reports it: 1 = Silver I … 18 = The Global Elite. */
+  rank: number
+}
+
 /**
- * The player's Leetify profile (stats-service's ProfileResponse). It has more fields
- * (win rate, more ranks, skill ratings); only these are used so far.
+ * Leetify's skill ratings (stats-service's SkillRatingsResponse). null = Leetify sent none.
+ * Two different scales, see formatSkillScore and formatRating in maps.ts.
+ */
+export interface SkillRatings {
+  /** 0–100. */
+  aim: number | null
+  /** 0–100. */
+  positioning: number | null
+  /** 0–100. */
+  utility: number | null
+  /** Raw, e.g. 0.14 (shown as +14.00). */
+  clutch: number | null
+  /** Raw, e.g. 0.03 (shown as +3.00). */
+  opening: number | null
+  /** Leetify Rating on the CT side, raw. */
+  ctLeetify: number | null
+  /** Leetify Rating on the T side, raw. */
+  tLeetify: number | null
+}
+
+/**
+ * The player's latest Leetify profile (stats-service's ProfileResponse). Every value is
+ * Leetify's own. It has a few more fields (wingman, renown); only these are used.
  */
 export interface StatsProfile {
-  /** When this data was imported. */
-  updatedAt: string
+  /** Overall win rate 0–1, from Leetify. */
+  winrate: number
+  totalMatches: number
   /** Ranks as Leetify reports them. null = Leetify sent none. */
   ranks: {
     /** CS2 Premier rating, e.g. 17240. */
@@ -78,7 +107,32 @@ export interface StatsProfile {
     faceit: number | null
     /** FACEIT Elo, e.g. 1680. */
     faceitElo: number | null
+    /** Leetify's overall rating, already on the display scale, e.g. 2.68 (see formatLeetifyRank). */
+    leetify: number | null
+    /** Skill group per map ([] = none). */
+    competitive: CompetitiveRank[]
   }
+  skillRatings: SkillRatings
+  /** When this data was imported. */
+  updatedAt: string
+}
+
+/**
+ * The profile at one import (stats-service's SnapshotResponse), for the progress chart.
+ * No per-map ranks: stats-service keeps those only for the latest profile.
+ */
+export interface ProfileSnapshot {
+  /** When this import was stored. */
+  takenAt: string
+  winrate: number
+  totalMatches: number
+  ranks: {
+    premier: number | null
+    faceit: number | null
+    faceitElo: number | null
+    leetify: number | null
+  }
+  skillRatings: SkillRatings
 }
 
 /** How many recent matches the Maps page shows for one map. */
@@ -102,6 +156,8 @@ export const statsKeys = {
   allMatches: (steam64Id: string, mapName: string | null) =>
     [...statsKeys.all, 'all-matches', steam64Id, mapName] as const,
   profile: (steam64Id: string) => [...statsKeys.all, 'profile', steam64Id] as const,
+  // Under statsKeys.all, so the import refetch updates it too.
+  history: (steam64Id: string) => [...statsKeys.all, 'history', steam64Id] as const,
 }
 
 function playerPath(steam64Id: string): string {
@@ -158,6 +214,11 @@ export async function getStatsProfile(steam64Id: string, signal?: AbortSignal): 
   }
 }
 
+/** The profile at every import, oldest first. An empty list means nothing has been imported yet. */
+function getStatsHistory(steam64Id: string, signal?: AbortSignal): Promise<ProfileSnapshot[]> {
+  return apiFetch<ProfileSnapshot[]>(`${playerPath(steam64Id)}/history`, { signal })
+}
+
 export const mapStatsQuery = (steam64Id: string) =>
   queryOptions({
     queryKey: statsKeys.maps(steam64Id),
@@ -193,4 +254,10 @@ export const statsProfileQuery = (steam64Id: string) =>
   queryOptions({
     queryKey: statsKeys.profile(steam64Id),
     queryFn: ({ signal }) => getStatsProfile(steam64Id, signal),
+  })
+
+export const statsHistoryQuery = (steam64Id: string) =>
+  queryOptions({
+    queryKey: statsKeys.history(steam64Id),
+    queryFn: ({ signal }) => getStatsHistory(steam64Id, signal),
   })

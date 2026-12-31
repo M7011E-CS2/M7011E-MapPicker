@@ -23,7 +23,7 @@ import { Avatar } from './Avatar'
 const buttonPrimary =
   'rounded-lg bg-accent px-4 py-2 font-semibold text-white transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50'
 const buttonSecondary =
-  'rounded-lg border border-border px-4 py-2 font-semibold transition-colors hover:bg-card-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50'
+  'rounded-[9px] bg-[#232938] shadow-[inset_0_1px_0_rgb(255_255_255/0.1),0_4px_10px_-4px_#000] hover:bg-[#2b3244] px-4 py-2 font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50'
 const buttonDanger =
   'rounded-lg border border-danger px-4 py-2 font-semibold text-danger transition-colors hover:bg-card-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger disabled:cursor-not-allowed disabled:opacity-50'
 
@@ -113,7 +113,7 @@ export function ProfileCard({ me, username, roles, onDeletingAccount }: ProfileC
     steamIdError ?? (saveSteamId.error ? steamIdErrorMessage(saveSteamId.error) : null)
 
   return (
-    <section className="rounded-xl border border-border bg-card px-6 py-5 shadow-lg shadow-black/35">
+    <section className="panel px-6 py-5">
       <h2 className="mb-4 text-xs font-semibold tracking-widest text-muted uppercase">Your profile</h2>
 
       <div className="mb-5 flex items-center gap-4">
@@ -188,7 +188,7 @@ export function ProfileCard({ me, username, roles, onDeletingAccount }: ProfileC
               maxLength={17}
               aria-invalid={steamError !== null}
               aria-describedby={steamError ? 'profile-steam64-id-error' : undefined}
-              className="rounded-lg border border-border bg-elevated px-3 py-2 font-mono text-sm focus-visible:outline-2 focus-visible:outline-accent"
+              className="well border border-border px-3 py-2 font-mono text-sm focus-visible:outline-2 focus-visible:outline-accent"
             />
             {steamError && (
               <p id="profile-steam64-id-error" className="text-sm text-danger" role="alert">
@@ -344,7 +344,7 @@ function PrivacySection({ onDeletingAccount }: Pick<ProfileCardProps, 'onDeletin
             autoComplete="off"
             disabled={busy}
             aria-describedby={removeAccount.error ? 'delete-account-error' : undefined}
-            className="rounded-lg border border-border bg-elevated px-3 py-2 font-mono text-sm focus-visible:outline-2 focus-visible:outline-accent"
+            className="well border border-border px-3 py-2 font-mono text-sm focus-visible:outline-2 focus-visible:outline-accent"
           />
           {removeAccount.error && (
             <p id="delete-account-error" className="text-sm text-danger" role="alert">

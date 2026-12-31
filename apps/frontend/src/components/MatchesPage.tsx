@@ -7,7 +7,7 @@ import { MatchTable } from './MatchTable'
 
 const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
 const primaryButton = `min-h-11 cursor-pointer rounded-lg bg-accent px-5 font-semibold text-white hover:bg-accent-hover ${focusRing}`
-const secondaryButton = `min-h-11 cursor-pointer rounded-lg border border-border px-4.5 font-semibold hover:bg-card aria-disabled:cursor-default aria-disabled:opacity-60 ${focusRing}`
+const secondaryButton = `min-h-11 cursor-pointer rounded-[9px] bg-[#232938] shadow-[inset_0_1px_0_rgb(255_255_255/0.1),0_4px_10px_-4px_#000] hover:bg-[#2b3244] px-4.5 font-semibold aria-disabled:cursor-default aria-disabled:opacity-60 ${focusRing}`
 
 /** "192 matches: 101 won, 88 lost and 3 tied." */
 function summaryText(totals: { matches: number; wins: number; losses: number; ties: number }): string {
@@ -73,7 +73,7 @@ export function MatchesPage({ steam64Id }: { steam64Id: string }) {
           <select
             value={mapName ?? ''}
             onChange={event => setMapName(event.target.value === '' ? null : event.target.value)}
-            className={`min-h-11 cursor-pointer appearance-none rounded-lg border border-border bg-card py-2 pr-10 pl-3 font-semibold text-text ${focusRing}`}
+            className={`min-h-11 cursor-pointer appearance-none rounded-lg border border-raised-border bg-raised py-2 pr-10 pl-3 font-semibold text-text ${focusRing}`}
           >
             <option value="">All maps ({allTotals.matches})</option>
             {mapOptions.map(map => (
