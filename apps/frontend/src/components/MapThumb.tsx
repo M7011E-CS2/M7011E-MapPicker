@@ -1,10 +1,12 @@
 import { mapTheme } from '../mapThemes'
 
+// The negative margins let the picture be taller than its line of text without making table
+// rows taller: the top and bottom of the picture are mostly empty.
 const SIZES = {
   /** Next to map names in panels and the Maps table. */
-  normal: 'h-11 w-18',
+  normal: '-my-3 h-19 w-24',
   /** In the long match table. */
-  small: 'h-7.5 w-12',
+  small: '-my-2.5 h-12 w-15',
 }
 
 interface MapThumbProps {
@@ -13,24 +15,9 @@ interface MapThumbProps {
 }
 
 /**
- * The map's small picture: its silhouette on its sky colour. Decorative only (aria-hidden):
- * the map's name is always written next to it.
+ * The map's small picture: a still of its 3D model. A file and not a canvas, because the match
+ * table can show hundreds of them. Decorative only (alt=""): the map's name is always next to it.
  */
 export function MapThumb({ mapName, size = 'normal' }: MapThumbProps) {
-  const theme = mapTheme(mapName)
-  return (
-    <svg
-      // Shows the lower middle of the 400 × 520 drawing, where the landmark stands.
-      viewBox="40 200 320 230"
-      // Fill the box and keep the ground visible, cropping the sky if needed.
-      preserveAspectRatio="xMidYMax slice"
-      aria-hidden="true"
-      className={`flex-none rounded-md ${SIZES[size]}`}
-      style={{ backgroundColor: theme.sky }}
-    >
-      <path d={theme.shapes.far} fill={theme.far} />
-      {theme.shapes.near && <path d={theme.shapes.near} fill={theme.near} />}
-      {theme.shapes.cut && <path d={theme.shapes.cut} fill={theme.sky} />}
-    </svg>
-  )
+  return <img src={mapTheme(mapName).picture} alt="" className={`flex-none object-contain ${SIZES[size]}`} />
 }

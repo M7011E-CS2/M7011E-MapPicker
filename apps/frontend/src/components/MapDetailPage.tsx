@@ -4,6 +4,7 @@ import { NO_VALUE, formatDate, formatRating, mapLabel, overallStats } from '../m
 import { mapTheme } from '../mapThemes'
 import { followLink, pageHref } from '../usePage'
 import { MapFormChart } from './MapFormChart'
+import { MapHero } from './MapHero'
 import { MapMatchTable } from './MapMatchTable'
 import { MapScene } from './MapScene'
 
@@ -81,9 +82,9 @@ function MapNumbers({ map, allMaps }: { map: MapStats; allMaps: MapStats[] }) {
   const overall = overallStats(allMaps)
   return (
     <>
-      {/* A raised panel that overlaps the bottom of the scene. Two per row on a phone, as many as
-          fit from sm up. */}
-      <dl className="panel mt-24 grid grid-cols-2 gap-x-8 gap-y-6 px-7 py-6.5 sm:grid-cols-[repeat(auto-fit,minmax(120px,1fr))]">
+      {/* A raised panel; on wide windows the 3D model's lowest corner hangs over it. Two per row on
+          a phone, as many as fit from sm up. */}
+      <dl className="panel mt-12 grid lg:mt-24 grid-cols-2 gap-x-8 gap-y-6 px-7 py-6.5 sm:grid-cols-[repeat(auto-fit,minmax(120px,1fr))]">
         <StatItem term="Win rate" value={formatPercent(map.winrate)} overall={formatPercent(overall.winrate)} />
         <StatItem
           term="Leetify Rating"
@@ -166,17 +167,19 @@ export function MapDetailPage({ steam64Id, mapName }: MapDetailPageProps) {
 
   return (
     <>
-      {/* The map's own scene; the text below stands directly on it. */}
+      {/* The light in the map's colours, behind its 3D model (the model is in MapHero below). */}
       <MapScene mapName={map.mapName} />
       <div className="-mt-4">
         <AllMapsLink />
       </div>
 
-      <h1 className="mt-14 text-[56px] leading-[0.95] font-extrabold tracking-[-0.05em] sm:text-[92px]">{label}</h1>
-      <p className="mt-4.5 text-[19px] text-[#e3e6ed]">
-        {map.wins} won, {map.losses} lost and {map.ties} tied in {map.matches} matches.
-      </p>
-      <p className="mt-1.5 text-[#c3c8d4]">Last played {formatDate(map.lastPlayedAt)}</p>
+      <MapHero mapName={map.mapName}>
+        <h1 className="text-[56px] leading-[0.95] font-extrabold tracking-[-0.05em] sm:text-[92px]">{label}</h1>
+        <p className="mt-4.5 text-[19px] text-[#e3e6ed]">
+          {map.wins} won, {map.losses} lost and {map.ties} tied in {map.matches} matches.
+        </p>
+        <p className="mt-1.5 text-[#c3c8d4]">Last played {formatDate(map.lastPlayedAt)}</p>
+      </MapHero>
 
       <MapNumbers map={map} allMaps={maps.data} />
 
