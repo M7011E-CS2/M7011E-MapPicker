@@ -18,6 +18,17 @@ export interface MapStats {
   headshotPercentage: number | null
   /** Total damage / rounds played. null if no match has damage data. */
   averageDamagePerRound: number | null
+  /**
+   * Rounds played on the map. Missing (undefined) at runtime until the stats-service version
+   * that sends it is deployed: code that uses it must handle that.
+   */
+  rounds: number
+  /**
+   * The player's own average Leetify Rating on the map, calculated by MapPick from the match
+   * ratings, weighted by rounds. Leetify's raw scale (e.g. 0.0342). null if there are no rounds;
+   * undefined at runtime on an older stats-service, like `rounds`.
+   */
+  averageLeetifyRating: number | null
   multi3k: number
   multi4k: number
   multi5k: number
@@ -63,12 +74,18 @@ export interface StatsProfile {
 
 /** How many recent matches the Maps page shows for one map. */
 const RECENT_MATCHES_LIMIT = 8
+/** How many matches the map details page loads: the most stats-service returns at once. */
+export const MAP_MATCHES_LIMIT = 200
 
 export const statsKeys = {
   all: ['stats'] as const,
   maps: (steam64Id: string) => [...statsKeys.all, 'maps', steam64Id] as const,
   recentMatches: (steam64Id: string, mapName: string) =>
     [...statsKeys.all, 'matches', steam64Id, mapName] as const,
+  // Its own key (not 'matches'), so the 8-match and 200-match lists never share a cache entry.
+  // Under statsKeys.all, so the import refetch updates it too.
+  mapMatches: (steam64Id: string, mapName: string) =>
+    [...statsKeys.all, 'map-matches', steam64Id, mapName] as const,
   profile: (steam64Id: string) => [...statsKeys.all, 'profile', steam64Id] as const,
 }
 
@@ -81,10 +98,20 @@ export function getMapStats(steam64Id: string, signal?: AbortSignal): Promise<Ma
   return apiFetch<MapStats[]>(`${playerPath(steam64Id)}/maps`, { signal })
 }
 
-/** The latest matches on one map, newest first. */
-export function getRecentMatches(steam64Id: string, mapName: string, signal?: AbortSignal): Promise<Match[]> {
-  const query = new URLSearchParams({ map: mapName, limit: String(RECENT_MATCHES_LIMIT) })
+/** The latest `limit` matches on one map, newest first. */
+function getMatchesOnMap(steam64Id: string, mapName: string, limit: number, signal?: AbortSignal): Promise<Match[]> {
+  const query = new URLSearchParams({ map: mapName, limit: String(limit) })
   return apiFetch<Match[]>(`${playerPath(steam64Id)}/matches?${query}`, { signal })
+}
+
+/** The latest 8 matches on one map, for the Maps page banner. */
+export function getRecentMatches(steam64Id: string, mapName: string, signal?: AbortSignal): Promise<Match[]> {
+  return getMatchesOnMap(steam64Id, mapName, RECENT_MATCHES_LIMIT, signal)
+}
+
+/** Up to 200 matches on one map, for the map details page (chart and table). */
+export function getMapMatches(steam64Id: string, mapName: string, signal?: AbortSignal): Promise<Match[]> {
+  return getMatchesOnMap(steam64Id, mapName, MAP_MATCHES_LIMIT, signal)
 }
 
 /**
@@ -112,6 +139,12 @@ export const recentMatchesQuery = (steam64Id: string, mapName: string) =>
   queryOptions({
     queryKey: statsKeys.recentMatches(steam64Id, mapName),
     queryFn: ({ signal }) => getRecentMatches(steam64Id, mapName, signal),
+  })
+
+export const mapMatchesQuery = (steam64Id: string, mapName: string) =>
+  queryOptions({
+    queryKey: statsKeys.mapMatches(steam64Id, mapName),
+    queryFn: ({ signal }) => getMapMatches(steam64Id, mapName, signal),
   })
 
 export const statsProfileQuery = (steam64Id: string) =>

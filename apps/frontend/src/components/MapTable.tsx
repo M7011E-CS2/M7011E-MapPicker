@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import type { MapStats } from '../api/stats'
-import { MIN_MATCHES, mapLabel } from '../maps'
+import { MIN_MATCHES, NO_VALUE, formatRating, mapLabel } from '../maps'
+import { followLink, pageHref } from '../usePage'
 
 interface MapTableProps {
   /** Ranked maps, best first (from rankMaps). */
@@ -10,9 +11,6 @@ interface MapTableProps {
   /** Shown next to the heading (import time and the "Import again" button). */
   actions: ReactNode
 }
-
-/** Shown instead of a number we don't have. */
-const NO_VALUE = '–'
 
 /** Kills / deaths from the raw counts. No value with 0 deaths (can't divide by 0). */
 function formatKd(map: MapStats): string {
@@ -28,7 +26,19 @@ function formatHeadshots(map: MapStats): string {
   return map.headshotPercentage === null ? NO_VALUE : `${Math.round(map.headshotPercentage * 100)}%`
 }
 
-const headCell = 'px-3 py-3.5 text-sm font-medium text-muted'
+// whitespace-nowrap: headers stay on one line; the table scrolls sideways when narrow.
+const headCell = 'px-3 py-3.5 text-sm font-medium whitespace-nowrap text-muted'
+const mapLinkClass =
+  'rounded-sm underline decoration-[#565e72] underline-offset-[5px] hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
+
+/** A map name that opens the map's details page (a real link, so new tab works). */
+function MapLink({ mapName }: { mapName: string }) {
+  return (
+    <a href={pageHref('map', mapName)} onClick={event => followLink(event, 'map', mapName)} className={mapLinkClass}>
+      {mapLabel(mapName)}
+    </a>
+  )
+}
 const bodyCell = 'px-3 py-3.75 text-right'
 
 /** Every ranked map with its win rate and stats, best first. */
@@ -49,15 +59,16 @@ export function MapTable({ ranked, unranked, actions }: MapTableProps) {
         tabIndex={0}
         className="overflow-x-auto rounded-xl bg-elevated focus-visible:outline-2 focus-visible:outline-accent"
       >
-        <table className="w-full min-w-190 text-base tabular-nums">
+        <table className="w-full min-w-215 text-base tabular-nums">
           <thead>
             <tr className="border-b border-border">
               <th scope="col" className={`${headCell} w-[20%] pl-6 text-left`}>Map</th>
-              <th scope="col" className={`${headCell} w-[34%] text-left`}>Win rate</th>
-              <th scope="col" className={`${headCell} w-[16%] text-right`}>Won, lost, tied</th>
-              <th scope="col" className={`${headCell} w-[10%] text-right`}>K/D</th>
-              <th scope="col" className={`${headCell} w-[10%] text-right`}>ADR</th>
-              <th scope="col" className={`${headCell} w-[10%] pr-6 text-right`}>HS%</th>
+              <th scope="col" className={`${headCell} w-[26%] text-left`}>Win rate</th>
+              <th scope="col" className={`${headCell} w-[15%] text-right`}>Won, lost, tied</th>
+              <th scope="col" className={`${headCell} w-[12%] text-right`}>Leetify Rating</th>
+              <th scope="col" className={`${headCell} w-[9%] text-right`}>K/D</th>
+              <th scope="col" className={`${headCell} w-[9%] text-right`}>ADR</th>
+              <th scope="col" className={`${headCell} w-[9%] pr-6 text-right`}>HS%</th>
             </tr>
           </thead>
           <tbody>
@@ -68,7 +79,7 @@ export function MapTable({ ranked, unranked, actions }: MapTableProps) {
               return (
                 <tr key={map.mapName} className="border-b border-card-hover last:border-b-0">
                   <th scope="row" className="py-3.75 pr-3 pl-6 text-left font-bold">
-                    {mapLabel(map.mapName)}
+                    <MapLink mapName={map.mapName} />
                   </th>
                   <td className="px-3 py-3.75">
                     <div className="flex items-center gap-3.5">
@@ -81,6 +92,8 @@ export function MapTable({ ranked, unranked, actions }: MapTableProps) {
                   <td className={bodyCell}>
                     {map.wins}–{map.losses}–{map.ties}
                   </td>
+                  {/* Calculated by MapPick from the match ratings (see the note under the page). */}
+                  <td className={bodyCell}>{formatRating(map.averageLeetifyRating)}</td>
                   <td className={bodyCell}>{formatKd(map)}</td>
                   <td className={bodyCell}>{formatAdr(map)}</td>
                   <td className={`${bodyCell} pr-6`}>{formatHeadshots(map)}</td>
@@ -94,7 +107,13 @@ export function MapTable({ ranked, unranked, actions }: MapTableProps) {
       {unranked.length > 0 && (
         <p className="mt-4.5 text-muted">
           Not ranked yet, a map needs {MIN_MATCHES} matches:{' '}
-          {unranked.map(map => `${mapLabel(map.mapName)} (${map.matches})`).join(', ')}.
+          {unranked.map((map, index) => (
+            <Fragment key={map.mapName}>
+              {index > 0 && ', '}
+              <MapLink mapName={map.mapName} /> ({map.matches})
+            </Fragment>
+          ))}
+          .
         </p>
       )}
     </section>

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { recentMatchesQuery, type Match, type MapStats } from '../api/stats'
 import { mapLabel } from '../maps'
+import { followLink, pageHref } from '../usePage'
 import { MapArt } from './MapArt'
 
 interface MapBannerProps {
@@ -52,10 +53,22 @@ export function MapBanner({ steam64Id, map }: MapBannerProps) {
             </ol>
           </div>
         )}
+
+        {/* A link styled as a button: it goes to another page, it doesn't do an action. */}
+        <a
+          href={pageHref('map', map.mapName)}
+          onClick={event => followLink(event, 'map', map.mapName)}
+          className="mt-1 rounded-lg bg-accent px-5 py-3 font-bold text-bg hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          See your {label} matches
+        </a>
       </div>
 
-      {/* Right of the text on wide screens; full width under it on a phone. */}
-      <MapArt mapName={map.mapName} className="h-65 shrink-0 basis-full lg:h-75 lg:basis-95" />
+      {/* Right of the text on wide screens, as tall as the banner (at least 300 px); full width
+          and 260 px high under it on a phone. The SVG fills this box. */}
+      <div className="relative h-65 shrink-0 basis-full lg:h-auto lg:min-h-75 lg:basis-95 lg:self-stretch">
+        <MapArt mapName={map.mapName} className="absolute inset-0 h-full w-full" />
+      </div>
     </section>
   )
 }

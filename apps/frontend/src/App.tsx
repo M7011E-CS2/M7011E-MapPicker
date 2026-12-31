@@ -5,6 +5,7 @@ import { meQuery } from './api/users';
 import { AppHeader } from './components/AppHeader';
 import { ConsentOnboarding } from './components/ConsentOnboarding';
 import { DemosPanel } from './components/DemosPanel';
+import { MapDetailPage } from './components/MapDetailPage';
 import { MapsPage } from './components/MapsPage';
 import { ProfileCard } from './components/ProfileCard';
 import { SteamIdOnboarding } from './components/SteamIdOnboarding';
@@ -34,7 +35,7 @@ function App() {
   // Only after login, so the request carries a token. Creates the user on first login, so it must
   // not run (e.g. when the window gets focus) once the account is being deleted.
   const me = useQuery({ ...meQuery(), enabled: authenticated && !deletingAccount });
-  const { page, navigate } = usePage();
+  const { page, map, navigate } = usePage();
 
   useEffect(() => {
     // Initialize Keycloak
@@ -112,7 +113,8 @@ function App() {
   return (
     <div className="flex min-h-svh flex-col">
       <AppHeader
-        page={page}
+        // A map's details page belongs under Maps, so Maps stays marked in the header.
+        page={page === 'map' ? 'maps' : page}
         onNavigate={navigate}
         username={username}
         avatarUrl={me.data.avatarUrl}
@@ -121,6 +123,10 @@ function App() {
       <main className="mx-auto w-full max-w-280 flex-1 px-6 pt-10 pb-12">
         {/* Always set here: onboarding is not done before a Steam64 ID is linked. */}
         {page === 'maps' && me.data.steam64Id && <MapsPage steam64Id={me.data.steam64Id} />}
+        {/* key: a new map starts fresh (e.g. "Show all" closed again), not with the last map's state. */}
+        {page === 'map' && map && me.data.steam64Id && (
+          <MapDetailPage key={map} steam64Id={me.data.steam64Id} mapName={map} />
+        )}
 
         {page === 'matches' && (
           <>

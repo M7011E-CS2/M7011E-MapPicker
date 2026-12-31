@@ -1,25 +1,31 @@
+import type { CSSProperties } from 'react'
 import type { MapStats } from '../api/stats'
-import { mapLabel } from '../maps'
+import { formatRating, formatSignedTick, mapLabel } from '../maps'
+import { followLink, pageHref } from '../usePage'
 
-// "Performance" here means average damage per round (ADR), which stats-service computes from
-// raw counts. We don't combine numbers into a score of our own and never average Leetify ratings.
+// "Performance" here means the player's average Leetify Rating on a map, which stats-service
+// calculates from their match ratings (weighted by rounds). It is not combined with anything
+// into a score of our own.
 
 interface PerformanceSectionProps {
   /** Ranked maps, best win rate first (from rankMaps). */
   ranked: MapStats[]
 }
 
-/** A ranked map that has damage data. */
+/** A ranked map that has an average rating. */
 interface ChartMap {
   mapName: string
   label: string
   winrate: number
-  adr: number
+  /** Average Leetify Rating × 100, the scale Leetify shows (+4.86). The chart works in these units. */
+  rating: number
   matches: number
 }
 
-const ADR_TEXT_COLOUR = '#8fc0ff'
-const ADR_DOT_COLOUR = '#6aa9f7'
+const RATING_TEXT_COLOUR = '#8fc0ff'
+const RATING_DOT_COLOUR = '#6aa9f7'
+/** "but only win X%": only when the win rate is at least this much lower than on the pink map. */
+const CLEARLY_LOWER_WINRATE = 0.05
 
 // Chart geometry, in viewBox units (the SVG scales to its box).
 const WIDTH = 800
@@ -162,12 +168,13 @@ function winrateRange(maps: ChartMap[]): { min: number; max: number } {
   return { min: Math.max(0, min), max: Math.min(1, max) }
 }
 
-/** ADR axis: padded by 3, rounded out to the tick step. */
-function adrRange(maps: ChartMap[]): { min: number; max: number; step: number } {
-  const adrs = maps.map(map => map.adr)
-  const low = Math.min(...adrs) - 3
-  const high = Math.max(...adrs) + 3
-  const step = high - low > 40 ? 10 : 5
+/** Rating axis (× 100): always includes 0, padded by 1, rounded out to the tick step. */
+function ratingRange(maps: ChartMap[]): { min: number; max: number; step: number } {
+  const ratings = maps.map(map => map.rating)
+  const low = Math.min(...ratings, 0) - 1
+  const high = Math.max(...ratings, 0) + 1
+  const span = high - low
+  const step = span > 16 ? 5 : span > 8 ? 2 : 1
   return { min: Math.floor(low / step) * step, max: Math.ceil(high / step) * step, step }
 }
 
@@ -181,15 +188,35 @@ function ticks(min: number, max: number, step: number): number[] {
   return result
 }
 
-/** Where you win and where you deal the most damage, as text and a scatter chart. */
+/** A map name that opens the map's details page. */
+function MapNameLink({ mapName, label, className = '', style }: {
+  mapName: string
+  label: string
+  className?: string
+  style?: CSSProperties
+}) {
+  return (
+    <a
+      href={pageHref('map', mapName)}
+      onClick={event => followLink(event, 'map', mapName)}
+      className={`rounded-sm underline decoration-2 underline-offset-[6px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${className}`}
+      style={style}
+    >
+      {label}
+    </a>
+  )
+}
+
+/** Where you win and where your rating is highest, as text and a scatter chart. */
 export function PerformanceSection({ ranked }: PerformanceSectionProps) {
+  // `!= null` also skips undefined, which an older stats-service sends (no rating field yet).
   const maps: ChartMap[] = ranked
-    .filter(map => map.averageDamagePerRound !== null)
+    .filter(map => map.averageLeetifyRating != null && Number.isFinite(map.averageLeetifyRating))
     .map(map => ({
       mapName: map.mapName,
       label: mapLabel(map.mapName),
       winrate: map.winrate,
-      adr: map.averageDamagePerRound as number, // not null: filtered above
+      rating: (map.averageLeetifyRating as number) * 100, // not null: filtered above
       matches: map.matches,
     }))
 
@@ -198,47 +225,48 @@ export function PerformanceSection({ ranked }: PerformanceSectionProps) {
     return null
   }
 
-  // Same map as the banner: the first ranked map. Highest ADR: among maps with damage data.
+  // Same map as the banner: the first ranked map. Highest rating: among maps that have one.
   const bestWin = ranked[0]
-  const bestAdr = maps.reduce((best, map) => (map.adr > best.adr ? map : best))
-  const sameMap = bestWin.mapName === bestAdr.mapName
+  const bestRating = maps.reduce((best, map) => (map.rating > best.rating ? map : best))
+  const sameMap = bestWin.mapName === bestRating.mapName
   const bestWinLabel = mapLabel(bestWin.mapName)
   const bestWinPercent = Math.round(bestWin.winrate * 100)
-  const bestAdrWinPercent = Math.round(bestAdr.winrate * 100)
-
-  // The player's average ADR: each map's ADR weighted by how many matches it has.
-  const totalMatches = maps.reduce((sum, map) => sum + map.matches, 0)
-  const averageAdr = maps.reduce((sum, map) => sum + map.adr * map.matches, 0) / totalMatches
+  const bestRatingWinPercent = Math.round(bestRating.winrate * 100)
+  const bestRatingText = formatRating(bestRating.rating / 100)
+  const clearlyLower = bestRating.winrate <= bestWin.winrate - CLEARLY_LOWER_WINRATE
   const mostMatches = Math.max(...maps.map(map => map.matches))
 
   const x = winrateRange(maps)
-  const y = adrRange(maps)
+  const y = ratingRange(maps)
   const toX = (winrate: number) =>
     PLOT.left + ((winrate - x.min) / (x.max - x.min)) * (PLOT.right - PLOT.left)
-  const toY = (adr: number) => PLOT.bottom - ((adr - y.min) / (y.max - y.min)) * (PLOT.bottom - PLOT.top)
+  const toY = (rating: number) =>
+    PLOT.bottom - ((rating - y.min) / (y.max - y.min)) * (PLOT.bottom - PLOT.top)
   const radius = (matches: number) => Math.max(MIN_RADIUS, MAX_RADIUS * Math.sqrt(matches / mostMatches))
 
   const dotColour = (map: ChartMap) => {
     if (map.mapName === bestWin.mapName) return 'var(--color-accent)'
-    if (map.mapName === bestAdr.mapName) return ADR_DOT_COLOUR
+    if (map.mapName === bestRating.mapName) return RATING_DOT_COLOUR
     return 'var(--color-muted)'
   }
 
   const chartLabel = sameMap
-    ? `Chart of maps by win rate and damage per round. ${bestWinLabel} has both the highest win rate and the highest damage.`
-    : `Chart of maps by win rate and damage per round. ${bestWinLabel} has the highest win rate, ${bestAdr.label} the highest damage.`
+    ? `Chart of maps by win rate and average Leetify Rating. ${bestWinLabel} has both the highest win rate and the highest rating.`
+    : `Chart of maps by win rate and average Leetify Rating. ${bestWinLabel} has the highest win rate, ${bestRating.label} the highest rating.`
 
   const xTicks = ticks(x.min, x.max, 0.1)
-  // Skip ADR ticks right at the plot edges, where they would touch the corner labels.
+  // Skip rating ticks right at the plot edges, where they would touch the corner captions.
   const yTicks = ticks(y.min, y.max, y.step).filter(value => value > y.min && value < y.max)
   const midX = toX(0.5)
-  const dots: Dot[] = maps.map(map => ({ cx: toX(map.winrate), cy: toY(map.adr), r: radius(map.matches) }))
+  const zeroY = toY(0)
+  const dots: Dot[] = maps.map(map => ({ cx: toX(map.winrate), cy: toY(map.rating), r: radius(map.matches) }))
   const labels = placeLabels(
     dots,
     maps.map(map => map.label),
     CORNER_CAPTIONS.map(captionBox),
   )
-  const averageY = toY(averageAdr)
+
+  const bigName = 'text-3xl leading-tight font-extrabold tracking-tight'
 
   return (
     <section>
@@ -248,29 +276,36 @@ export function PerformanceSection({ ranked }: PerformanceSectionProps) {
           {sameMap ? (
             <div>
               <p className="text-muted">Highest win rate and best performance</p>
-              <p className="text-3xl leading-tight font-extrabold tracking-tight text-accent">{bestWinLabel}</p>
+              <p className={bigName}>
+                <MapNameLink mapName={bestWin.mapName} label={bestWinLabel} className="text-accent" />
+              </p>
               <p className="mt-1 text-text/80">
-                You win {bestWinPercent}% of your matches here and deal the most damage, {bestAdr.adr.toFixed(1)}{' '}
-                per round.
+                You win {bestWinPercent}% of your matches here, and your average Leetify Rating is{' '}
+                {bestRatingText}, your highest.
               </p>
             </div>
           ) : (
             <>
               <div>
                 <p className="text-muted">Highest win rate</p>
-                <p className="text-3xl leading-tight font-extrabold tracking-tight text-accent">{bestWinLabel}</p>
+                <p className={bigName}>
+                  <MapNameLink mapName={bestWin.mapName} label={bestWinLabel} className="text-accent" />
+                </p>
                 <p className="mt-1 text-text/80">You win {bestWinPercent}% of your matches.</p>
               </div>
               <div>
                 <p className="text-muted">Best performance</p>
-                <p
-                  className="text-3xl leading-tight font-extrabold tracking-tight"
-                  style={{ color: ADR_TEXT_COLOUR }}
-                >
-                  {bestAdr.label}
+                <p className={bigName}>
+                  <MapNameLink
+                    mapName={bestRating.mapName}
+                    label={bestRating.label}
+                    style={{ color: RATING_TEXT_COLOUR }}
+                  />
                 </p>
                 <p className="mt-1 text-text/80">
-                  You deal {bestAdr.adr.toFixed(1)} damage per round, but only win {bestAdrWinPercent}% of your matches.
+                  {clearlyLower
+                    ? `Your average Leetify Rating is ${bestRatingText}, but you only win ${bestRatingWinPercent}% of your matches.`
+                    : `Your average Leetify Rating is ${bestRatingText}, and you win ${bestRatingWinPercent}% of your matches.`}
                 </p>
               </div>
             </>
@@ -298,9 +333,9 @@ export function PerformanceSection({ ranked }: PerformanceSectionProps) {
                 height={PLOT.bottom - PLOT.top}
                 fill="var(--color-card)"
               />
-              {/* 50% win rate and the player's average ADR split the plot into four parts. */}
+              {/* 50% win rate and rating 0 split the plot into four parts. */}
               <path
-                d={`M${midX} ${PLOT.top}V${PLOT.bottom}M${PLOT.left} ${averageY}H${PLOT.right}`}
+                d={`M${midX} ${PLOT.top}V${PLOT.bottom}M${PLOT.left} ${zeroY}H${PLOT.right}`}
                 stroke="#565e72"
                 strokeWidth="1.5"
                 fill="none"
@@ -325,7 +360,7 @@ export function PerformanceSection({ ranked }: PerformanceSectionProps) {
 
                 {yTicks.map(value => (
                   <text key={value} x={PLOT.left - 10} y={toY(value) + 5} textAnchor="end">
-                    {value}
+                    {formatSignedTick(value)}
                   </text>
                 ))}
                 <text
@@ -334,7 +369,7 @@ export function PerformanceSection({ ranked }: PerformanceSectionProps) {
                   textAnchor="middle"
                   transform={`rotate(-90 15 ${(PLOT.top + PLOT.bottom) / 2})`}
                 >
-                  Damage per round
+                  Average Leetify Rating
                 </text>
               </g>
 
@@ -358,23 +393,23 @@ export function PerformanceSection({ ranked }: PerformanceSectionProps) {
               {maps.map((map, index) => {
                 const label = labels[index]
                 return (
-                    <text
-                      key={map.mapName}
-                      x={label.x}
-                      y={label.y}
-                      textAnchor={label.anchor}
-                      fontSize="19"
-                      fontWeight="700"
-                      fill="var(--color-text)"
-                    >
-                      {map.label}
-                    </text>
+                  <text
+                    key={map.mapName}
+                    x={label.x}
+                    y={label.y}
+                    textAnchor={label.anchor}
+                    fontSize="19"
+                    fontWeight="700"
+                    fill="var(--color-text)"
+                  >
+                    {map.label}
+                  </text>
                 )
               })}
             </svg>
           </div>
           <figcaption className="mt-1 pl-[7%] text-sm text-muted">
-            A bigger dot means more matches. The horizontal line is your average.
+            A bigger dot means more matches. Above the horizontal line, your rating is positive.
           </figcaption>
         </figure>
       </div>

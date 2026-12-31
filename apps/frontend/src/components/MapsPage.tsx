@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { ApiError } from '../api/client'
 import { mapStatsQuery, statsKeys, statsProfileQuery } from '../api/stats'
 import { importErrorMessage, requestImport } from '../api/users'
 import { MIN_MATCHES, mapLabel, rankMaps } from '../maps'
@@ -21,6 +22,23 @@ const primaryButton = `min-h-11 cursor-pointer rounded-lg bg-accent px-5 font-se
 const secondaryButton = `min-h-11 cursor-pointer rounded-lg border border-border px-3.5 text-sm font-semibold text-text hover:bg-card disabled:cursor-default disabled:opacity-60 ${focusRing}`
 
 /**
+ * Asks user-service for an import. 429 means an import was requested less than a minute ago
+ * (user-service's cooldown), so one is almost certainly still running: not an error for us.
+ * We wait for that one exactly like for a new one.
+ */
+async function startOrJoinImport(): Promise<'started' | 'already-running'> {
+  try {
+    await requestImport()
+    return 'started'
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 429) {
+      return 'already-running'
+    }
+    throw error
+  }
+}
+
+/**
  * Starts a Leetify import. The import runs in the background (user-service publishes an event,
  * leetify-service fetches, stats-service stores), so we can't wait for the request. Instead,
  * after a successful request, refetch the stats every 5 s:
@@ -38,9 +56,13 @@ function useImport(updatedAt: string | null | undefined) {
   const [updatedAtBefore, setUpdatedAtBefore] = useState<string | null>(null)
   const [outcome, setOutcome] = useState<'finished' | 'timed-out' | null>(null)
 
+  // True when the click found an import that was already running (see startOrJoinImport).
+  const [joinedRunningImport, setJoinedRunningImport] = useState(false)
+
   const mutation = useMutation({
-    mutationFn: requestImport,
-    onSuccess: () => {
+    mutationFn: startOrJoinImport,
+    onSuccess: result => {
+      setJoinedRunningImport(result === 'already-running')
       setUpdatedAtBefore(updatedAt ?? null)
       setOutcome(null)
       setStartedAt(Date.now())
@@ -79,6 +101,7 @@ function useImport(updatedAt: string | null | undefined) {
     /** The request is on its way, or the import is running in the background. */
     busy: mutation.isPending || polling,
     starting: mutation.isPending,
+    joinedRunningImport,
     error: mutation.isError ? importErrorMessage(mutation.error) : null,
     outcome,
   }
@@ -106,6 +129,8 @@ function ImportProgressBar() {
 function ImportButton({ state, label, primary }: { state: ImportState; label: string; primary: boolean }) {
   let message = ''
   if (state.starting) message = 'Starting the import…'
+  else if (state.busy && state.joinedRunningImport)
+    message = 'An import is already running. The numbers update when it is done…'
   else if (state.busy) message = 'Importing your matches from Leetify…'
   else if (state.error) message = state.error
   else if (state.outcome === 'finished') message = 'Import finished.'
@@ -144,6 +169,7 @@ function LeetifyAttribution() {
       >
         Data Provided by Leetify
       </a>
+      . Average ratings are calculated by MapPick from your match ratings.
     </p>
   )
 }

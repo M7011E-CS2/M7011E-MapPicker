@@ -31,3 +31,88 @@ export function rankMaps(maps: MapStats[]): { ranked: MapStats[]; unranked: MapS
   const unranked = maps.filter(map => map.matches < MIN_MATCHES)
   return { ranked, unranked }
 }
+
+/** Shown instead of a number we don't have. */
+export const NO_VALUE = '–'
+
+/**
+ * Leetify Rating for display. The API sends Leetify's raw value (e.g. 0.0712); Leetify's own app
+ * shows the same rating as "+7.12", so multiply by 100, with a sign and two decimals.
+ * null or undefined (e.g. an older stats-service) gives "–", never "NaN".
+ */
+export function formatRating(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return NO_VALUE
+  }
+  const hundredths = Math.round(value * 10_000) / 100 // e.g. 0.07124 → 7.12
+  if (hundredths === 0) {
+    return '0.00'
+  }
+  // A real minus sign (−), like the mockups, not a hyphen.
+  return `${hundredths > 0 ? '+' : '−'}${Math.abs(hundredths).toFixed(2)}`
+}
+
+/** Axis tick for a rating axis (× 100 units): "+4", "0", "−2" (real minus sign). */
+export function formatSignedTick(value: number): string {
+  if (value > 0) return `+${value}`
+  if (value < 0) return `−${Math.abs(value)}`
+  return '0'
+}
+
+/** A date like "30 Dec 2026" (order and month name follow the browser's language). */
+export function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+/** The player's numbers over all maps. null = no data for that number. */
+export interface OverallStats {
+  winrate: number | null
+  kd: number | null
+  averageLeetifyRating: number | null
+  averageDamagePerRound: number | null
+  headshotPercentage: number | null
+}
+
+/**
+ * Weighted average of `value` over the maps, skipping maps where the value or the weight is
+ * missing (null or undefined) or the weight is 0. null when no map is left.
+ */
+function weightedAverage(
+  maps: MapStats[],
+  value: (map: MapStats) => number | null | undefined,
+  weight: (map: MapStats) => number | null | undefined,
+): number | null {
+  let sum = 0
+  let totalWeight = 0
+  for (const map of maps) {
+    const v = value(map)
+    const w = weight(map)
+    if (v === null || v === undefined || w === null || w === undefined || w <= 0) continue
+    sum += v * w
+    totalWeight += w
+  }
+  return totalWeight > 0 ? sum / totalWeight : null
+}
+
+/**
+ * The player's numbers over all maps, for "53% on all maps" on the map details page.
+ * - Win rate: all wins / all matches. K/D: all kills / all deaths.
+ * - Average Leetify Rating and ADR: weighted by each map's rounds. The rating is exact, because
+ *   the per-map averages are already weighted by rounds.
+ * - HS%: weighted by each map's kills.
+ * ADR and HS% are close approximations: stats-service computes them per map only from matches
+ * that have the detail data (older imports lack it), while the weights here count all of them.
+ */
+export function overallStats(maps: MapStats[]): OverallStats {
+  const matches = maps.reduce((sum, map) => sum + map.matches, 0)
+  const wins = maps.reduce((sum, map) => sum + map.wins, 0)
+  const kills = maps.reduce((sum, map) => sum + map.kills, 0)
+  const deaths = maps.reduce((sum, map) => sum + map.deaths, 0)
+  return {
+    winrate: matches > 0 ? wins / matches : null,
+    kd: deaths > 0 ? kills / deaths : null,
+    averageLeetifyRating: weightedAverage(maps, map => map.averageLeetifyRating, map => map.rounds),
+    averageDamagePerRound: weightedAverage(maps, map => map.averageDamagePerRound, map => map.rounds),
+    headshotPercentage: weightedAverage(maps, map => map.headshotPercentage, map => map.kills),
+  }
+}
