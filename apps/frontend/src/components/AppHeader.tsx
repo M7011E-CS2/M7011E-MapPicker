@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import keycloak from '../keycloak'
 import { isPlainLeftClick, pageHref, type Page } from '../usePage'
 import { Avatar } from './Avatar'
+import { PlayerRanks } from './PlayerRanks'
 
 interface AppHeaderProps {
   page: Page
@@ -87,49 +88,56 @@ export function AppHeader({ page, onNavigate, username, avatarUrl }: AppHeaderPr
           </a>
         </nav>
 
-        <div ref={menuRef} className="relative ml-auto">
-          <button
-            ref={buttonRef}
-            type="button"
-            aria-label="Account menu"
-            aria-expanded={menuOpen}
-            aria-controls={menuOpen ? 'account-menu' : undefined}
-            onClick={() => setMenuOpen(open => !open)}
-            // The ring keeps the button visible when Avatar shows its fallback letter, whose background
-            // is the same colour as the header.
-            className={`block cursor-pointer rounded-full ring-1 ring-muted/60 hover:ring-muted ${focusRing}`}
-          >
-            <Avatar url={avatarUrl} name={username} className="size-11" />
-          </button>
+        {/* Right side: the ranks (wide screens only) and the account button. */}
+        <div className="ml-auto flex items-center gap-6">
+          <PlayerRanks placement="header" />
 
-          {menuOpen && (
-            <div
-              id="account-menu"
-              className="absolute top-13.5 right-0 z-10 w-55 rounded-xl border border-border bg-card-hover p-2 shadow-xl shadow-black/50"
+          <div ref={menuRef} className="relative">
+            <button
+              ref={buttonRef}
+              type="button"
+              aria-label="Account menu"
+              aria-expanded={menuOpen}
+              aria-controls={menuOpen ? 'account-menu' : undefined}
+              onClick={() => setMenuOpen(open => !open)}
+              // The ring keeps the button visible when Avatar shows its fallback letter, whose background
+              // is the same colour as the header.
+              className={`block cursor-pointer rounded-full ring-1 ring-muted/60 hover:ring-muted ${focusRing}`}
             >
-              <p className="px-3 pt-2 pb-2.5 font-bold break-words">{username}</p>
-              <a
-                href={pageHref('settings')}
-                onClick={event => handleLinkClick(event, 'settings')}
-                aria-current={page === 'settings' ? 'page' : undefined}
-                className={`block rounded-lg px-3 py-2.75 font-medium hover:bg-card ${focusRing}`}
+              <Avatar url={avatarUrl} name={username} className="size-11" />
+            </button>
+
+            {menuOpen && (
+              <div
+                id="account-menu"
+                className="absolute top-13.5 right-0 z-10 w-55 rounded-xl border border-border bg-card-hover p-2 shadow-xl shadow-black/50"
               >
-                Settings
-              </a>
-              <div className="mt-2 border-t border-border pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    keycloak.logout()
-                  }}
-                  className={`block w-full cursor-pointer rounded-lg px-3 py-2.75 text-left font-medium hover:bg-card ${focusRing}`}
+                <p className="px-3 pt-2 pb-2.5 font-bold break-words">{username}</p>
+                {/* Below 640 px the header bar has no room for the ranks, so they are shown here. */}
+                <PlayerRanks placement="menu" />
+                <a
+                  href={pageHref('settings')}
+                  onClick={event => handleLinkClick(event, 'settings')}
+                  aria-current={page === 'settings' ? 'page' : undefined}
+                  className={`block rounded-lg px-3 py-2.75 font-medium hover:bg-card ${focusRing}`}
                 >
-                  Log out
-                </button>
+                  Settings
+                </a>
+                <div className="mt-2 border-t border-border pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      keycloak.logout()
+                    }}
+                    className={`block w-full cursor-pointer rounded-lg px-3 py-2.75 text-left font-medium hover:bg-card ${focusRing}`}
+                  >
+                    Log out
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </header>

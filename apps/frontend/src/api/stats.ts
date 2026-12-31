@@ -65,11 +65,20 @@ export interface Match {
 
 /**
  * The player's Leetify profile (stats-service's ProfileResponse). It has more fields
- * (win rate, ranks, skill ratings); only the import time is used so far.
+ * (win rate, more ranks, skill ratings); only these are used so far.
  */
 export interface StatsProfile {
   /** When this data was imported. */
   updatedAt: string
+  /** Ranks as Leetify reports them. null = Leetify sent none. */
+  ranks: {
+    /** CS2 Premier rating, e.g. 17240. */
+    premier: number | null
+    /** FACEIT level 1–10. */
+    faceit: number | null
+    /** FACEIT Elo, e.g. 1680. */
+    faceitElo: number | null
+  }
 }
 
 /** How many recent matches the Maps page shows for one map. */
