@@ -45,6 +45,8 @@ export interface HistoryQuery {
 export interface MatchQuery {
   map?: string;
   limit: number;
+  /** How many matches to skip first (for paging). */
+  offset: number;
 }
 
 /** Profile columns shared by player_profiles and profile_snapshots, in parameter order. */
@@ -248,10 +250,13 @@ export class StatsService {
   }
 
   /** The player's matches, newest first, optionally on one map. */
-  listMatches(steam64Id: string, { map, limit }: MatchQuery): Promise<PlayerMatch[]> {
+  listMatches(steam64Id: string, { map, limit, offset }: MatchQuery): Promise<PlayerMatch[]> {
     return this.matches.find({
       where: map ? { steam64Id, mapName: map } : { steam64Id },
-      order: { finishedAt: 'DESC' },
+      // matchId as a second key: two matches with the same finishedAt would otherwise come back in
+      // any order, so between two pages one could be shown twice and another never.
+      order: { finishedAt: 'DESC', matchId: 'DESC' },
+      skip: offset,
       take: limit,
     });
   }

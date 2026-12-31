@@ -95,7 +95,9 @@ export function AppHeader({ page, onNavigate, username, avatarUrl }: AppHeaderPr
             aria-expanded={menuOpen}
             aria-controls={menuOpen ? 'account-menu' : undefined}
             onClick={() => setMenuOpen(open => !open)}
-            className={`block cursor-pointer rounded-full ${focusRing}`}
+            // The ring keeps the button visible when Avatar shows its fallback letter, whose background
+            // is the same colour as the header.
+            className={`block cursor-pointer rounded-full ring-1 ring-muted/60 hover:ring-muted ${focusRing}`}
           >
             <Avatar url={avatarUrl} name={username} className="size-11" />
           </button>

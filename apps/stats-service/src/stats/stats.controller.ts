@@ -133,7 +133,11 @@ export class StatsController {
   })
   @ApiOkResponse({ type: [MatchResponse] })
   async getMatches(@Param() { steam64Id }: PlayerParamsDto, @Query() query: MatchesQueryDto): Promise<MatchResponse[]> {
-    const matches = await this.stats.listMatches(steam64Id, { map: query.map, limit: query.limit ?? 50 });
+    const matches = await this.stats.listMatches(steam64Id, {
+      map: query.map,
+      limit: query.limit ?? 50,
+      offset: query.offset ?? 0,
+    });
     return matches.map((m) => this.toMatchResponse(m));
   }
 

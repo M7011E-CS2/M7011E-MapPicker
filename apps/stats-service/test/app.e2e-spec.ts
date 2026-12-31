@@ -381,12 +381,43 @@ describe('stats-service (e2e, real Postgres)', () => {
       expect(inferno.body.map((m: { matchId: string }) => m.matchId)).toEqual(['m3']);
     });
 
-    it.each(['limit=0', 'limit=201', 'limit=ten', 'unknown=1'])('400 on invalid query (%s)', async (query) => {
-      await request(app.getHttpServer())
-        .get(`/players/${ALICE}/matches?${query}`)
-        .set('Authorization', `Bearer ${await token()}`)
-        .expect(400);
+    it('two pages together hold every match exactly once, also with equal finishedAt', async () => {
+      const sameTime = '2026-12-05T20:00:00.000Z';
+      await matches.handle(
+        matchesEvent(ALICE, [
+          match('m1', 'de_inferno', 'win', '2026-12-01T20:00:00.000Z'),
+          match('m2', 'de_nuke', 'loss', sameTime),
+          match('m3', 'de_mirage', 'win', sameTime), // same time as m2: only matchId orders them
+          match('m4', 'de_inferno', 'tie', '2026-12-04T20:00:00.000Z'),
+          match('m5', 'de_dust2', 'loss', '2026-12-06T20:00:00.000Z'),
+        ]),
+      );
+      const auth = `Bearer ${await token()}`;
+      const page = async (offset: number) =>
+        (await request(app.getHttpServer())
+          .get(`/players/${ALICE}/matches?limit=2&offset=${offset}`)
+          .set('Authorization', auth)
+          .expect(200)).body.map((m: { matchId: string }) => m.matchId) as string[];
+
+      const first = await page(0);
+      const second = await page(2);
+      const third = await page(4);
+      expect(first).toEqual(['m5', 'm3']); // m3 before m2: same time, matchId descending
+      expect(second).toEqual(['m2', 'm4']);
+      expect(third).toEqual(['m1']);
+      expect([...first, ...second, ...third].sort()).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
+      expect(await page(5)).toEqual([]); // past the end: empty, not an error
     });
+
+    it.each(['limit=0', 'limit=201', 'limit=ten', 'offset=-1', 'offset=1.5', 'offset=100001', 'unknown=1'])(
+      '400 on invalid query (%s)',
+      async (query) => {
+        await request(app.getHttpServer())
+          .get(`/players/${ALICE}/matches?${query}`)
+          .set('Authorization', `Bearer ${await token()}`)
+          .expect(400);
+      },
+    );
   });
 
   describe('GET /players/:steam64Id/maps', () => {

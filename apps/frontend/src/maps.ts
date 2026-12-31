@@ -1,4 +1,4 @@
-import type { MapStats } from './api/stats'
+import type { MapStats, Match } from './api/stats'
 
 // Pure helpers for the Maps page: no React, no fetching.
 
@@ -115,4 +115,73 @@ export function overallStats(maps: MapStats[]): OverallStats {
     averageDamagePerRound: weightedAverage(maps, map => map.averageDamagePerRound, map => map.rounds),
     headshotPercentage: weightedAverage(maps, map => map.headshotPercentage, map => map.kills),
   }
+}
+
+// ---- Helpers for the match tables (MapMatchTable and MatchTable) ----
+
+/** A time like "21:40" (12- or 24-hour, as the browser's language prefers). */
+export function formatTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+}
+
+/** A count that may be missing (older imports lack the detail fields). */
+export function formatCount(value: number | null): string {
+  return value === null ? NO_VALUE : String(value)
+}
+
+/** Headshot kills / kills for one match, from the raw counts. */
+export function formatMatchHeadshots(match: Match): string {
+  if (match.headshotKills === null || match.kills === 0) return NO_VALUE
+  return `${Math.round((match.headshotKills / match.kills) * 100)}%`
+}
+
+/** Leetify's damage per round for one match. */
+export function formatMatchAdr(match: Match): string {
+  return match.damagePerRound === null ? NO_VALUE : match.damagePerRound.toFixed(1)
+}
+
+/** The word and text colour for a match result. The word is always shown, not only the colour. */
+export const MATCH_RESULT = {
+  win: { word: 'Win', className: 'text-success' },
+  loss: { word: 'Loss', className: 'text-danger' },
+  tie: { word: 'Tie', className: 'text-muted' },
+} as const
+
+/** Where the match was played: `matchmaking` → "Matchmaking", `faceit` → "FACEIT", else capitalised. */
+export function formatDataSource(dataSource: string): string {
+  if (dataSource === 'matchmaking') return 'Matchmaking'
+  if (dataSource === 'faceit') return 'FACEIT'
+  return dataSource.charAt(0).toUpperCase() + dataSource.slice(1)
+}
+
+/** Matches and results, summed over all maps, or over one map when `mapName` is given. */
+export function matchTotals(
+  maps: MapStats[],
+  mapName: string | null,
+): { matches: number; wins: number; losses: number; ties: number } {
+  const chosen = mapName === null ? maps : maps.filter(map => map.mapName === mapName)
+  return {
+    matches: chosen.reduce((sum, map) => sum + map.matches, 0),
+    wins: chosen.reduce((sum, map) => sum + map.wins, 0),
+    losses: chosen.reduce((sum, map) => sum + map.losses, 0),
+    ties: chosen.reduce((sum, map) => sum + map.ties, 0),
+  }
+}
+
+/**
+ * Joins the pages of the match list into one list, keeping the first copy of each matchId.
+ * Duplicates happen when an import finishes while the list is open: new matches push older
+ * ones further down, so a match from page 1 can come back again at the top of page 2.
+ */
+export function joinMatchPages(pages: Match[][]): Match[] {
+  const seen = new Set<string>()
+  const result: Match[] = []
+  for (const page of pages) {
+    for (const match of page) {
+      if (seen.has(match.matchId)) continue
+      seen.add(match.matchId)
+      result.push(match)
+    }
+  }
+  return result
 }

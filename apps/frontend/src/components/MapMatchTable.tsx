@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { MAP_MATCHES_LIMIT, type Match } from '../api/stats'
-import { NO_VALUE, formatDate, formatRating } from '../maps'
+import { MATCH_RESULT, formatCount, formatDate, formatMatchAdr, formatMatchHeadshots, formatRating } from '../maps'
 
 interface MapMatchTableProps {
   /** The loaded matches on this map, NEWEST first (at most MAP_MATCHES_LIMIT). */
@@ -13,22 +13,6 @@ interface MapMatchTableProps {
 
 /** Rows shown before "Show all". */
 const FIRST_ROWS = 8
-
-const RESULT = {
-  win: { word: 'Win', className: 'text-success' },
-  loss: { word: 'Loss', className: 'text-danger' },
-  tie: { word: 'Tie', className: 'text-muted' },
-} as const
-
-function formatCount(value: number | null): string {
-  return value === null ? NO_VALUE : String(value)
-}
-
-/** Headshot kills / kills for one match, from the raw counts. */
-function formatHeadshots(match: Match): string {
-  if (match.headshotKills === null || match.kills === 0) return NO_VALUE
-  return `${Math.round((match.headshotKills / match.kills) * 100)}%`
-}
 
 const headCell = 'px-3 py-3.5 text-sm font-medium whitespace-nowrap text-muted'
 const bodyCell = 'px-3 py-3.25 text-right'
@@ -73,7 +57,7 @@ export function MapMatchTable({ matches, totalMatches, label }: MapMatchTablePro
           </thead>
           <tbody>
             {rows.map(match => {
-              const result = RESULT[match.outcome]
+              const result = MATCH_RESULT[match.outcome]
               return (
                 <tr key={match.matchId} className="border-b border-card-hover last:border-b-0">
                   <th scope="row" className="py-3.25 pr-3 pl-6 text-left font-medium whitespace-nowrap">
@@ -88,9 +72,9 @@ export function MapMatchTable({ matches, totalMatches, label }: MapMatchTablePro
                   <td className={bodyCell}>{match.deaths}</td>
                   <td className={bodyCell}>{formatCount(match.assists)}</td>
                   <td className={bodyCell}>
-                    {match.damagePerRound === null ? NO_VALUE : match.damagePerRound.toFixed(1)}
+                    {formatMatchAdr(match)}
                   </td>
-                  <td className={`${bodyCell} pr-6`}>{formatHeadshots(match)}</td>
+                  <td className={`${bodyCell} pr-6`}>{formatMatchHeadshots(match)}</td>
                 </tr>
               )
             })}

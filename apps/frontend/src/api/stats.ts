@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query'
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import { ApiError, apiFetch } from './client'
 
 // The player's imported Leetify data, from stats-service (/api/stats).
@@ -76,6 +76,8 @@ export interface StatsProfile {
 const RECENT_MATCHES_LIMIT = 8
 /** How many matches the map details page loads: the most stats-service returns at once. */
 export const MAP_MATCHES_LIMIT = 200
+/** Matches per page in the list of all matches ("Show more matches" loads the next page). */
+const MATCHES_PAGE_SIZE = 50
 
 export const statsKeys = {
   all: ['stats'] as const,
@@ -86,6 +88,10 @@ export const statsKeys = {
   // Under statsKeys.all, so the import refetch updates it too.
   mapMatches: (steam64Id: string, mapName: string) =>
     [...statsKeys.all, 'map-matches', steam64Id, mapName] as const,
+  // The paged list of all matches. Includes the chosen map (null = all maps), so each filter has
+  // its own cache entry. Under statsKeys.all, so the import refetch updates it too.
+  allMatches: (steam64Id: string, mapName: string | null) =>
+    [...statsKeys.all, 'all-matches', steam64Id, mapName] as const,
   profile: (steam64Id: string) => [...statsKeys.all, 'profile', steam64Id] as const,
 }
 
@@ -112,6 +118,20 @@ export function getRecentMatches(steam64Id: string, mapName: string, signal?: Ab
 /** Up to 200 matches on one map, for the map details page (chart and table). */
 export function getMapMatches(steam64Id: string, mapName: string, signal?: AbortSignal): Promise<Match[]> {
   return getMatchesOnMap(steam64Id, mapName, MAP_MATCHES_LIMIT, signal)
+}
+
+/** One page of the player's matches, newest first, optionally on one map. Needs `offset` on stats-service. */
+export function getMatchesPage(
+  steam64Id: string,
+  mapName: string | null,
+  offset: number,
+  signal?: AbortSignal,
+): Promise<Match[]> {
+  const query = new URLSearchParams({ limit: String(MATCHES_PAGE_SIZE), offset: String(offset) })
+  if (mapName !== null) {
+    query.set('map', mapName)
+  }
+  return apiFetch<Match[]>(`${playerPath(steam64Id)}/matches?${query}`, { signal })
 }
 
 /**
@@ -145,6 +165,19 @@ export const mapMatchesQuery = (steam64Id: string, mapName: string) =>
   queryOptions({
     queryKey: statsKeys.mapMatches(steam64Id, mapName),
     queryFn: ({ signal }) => getMapMatches(steam64Id, mapName, signal),
+  })
+
+/**
+ * Every match, 50 at a time. pageParam is the offset: 0 for the first page, then the number of
+ * matches loaded so far. A page with fewer than 50 matches is the last one.
+ */
+export const allMatchesQuery = (steam64Id: string, mapName: string | null) =>
+  infiniteQueryOptions({
+    queryKey: statsKeys.allMatches(steam64Id, mapName),
+    queryFn: ({ pageParam, signal }) => getMatchesPage(steam64Id, mapName, pageParam, signal),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.length === MATCHES_PAGE_SIZE ? allPages.reduce((sum, page) => sum + page.length, 0) : undefined,
   })
 
 export const statsProfileQuery = (steam64Id: string) =>

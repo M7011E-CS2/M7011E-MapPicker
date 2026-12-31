@@ -6,6 +6,8 @@ import { AppHeader } from './components/AppHeader';
 import { ConsentOnboarding } from './components/ConsentOnboarding';
 import { DemosPanel } from './components/DemosPanel';
 import { MapDetailPage } from './components/MapDetailPage';
+import { MatchesPage } from './components/MatchesPage';
+import { MatchesTabs } from './components/MatchesTabs';
 import { MapsPage } from './components/MapsPage';
 import { ProfileCard } from './components/ProfileCard';
 import { SteamIdOnboarding } from './components/SteamIdOnboarding';
@@ -113,8 +115,9 @@ function App() {
   return (
     <div className="flex min-h-svh flex-col">
       <AppHeader
-        // A map's details page belongs under Maps, so Maps stays marked in the header.
-        page={page === 'map' ? 'maps' : page}
+        // A map's details page belongs under Maps, and the demos tab under Matches, so those stay
+        // marked in the header.
+        page={page === 'map' ? 'maps' : page === 'demos' ? 'matches' : page}
         onNavigate={navigate}
         username={username}
         avatarUrl={me.data.avatarUrl}
@@ -128,11 +131,13 @@ function App() {
           <MapDetailPage key={map} steam64Id={me.data.steam64Id} mapName={map} />
         )}
 
-        {page === 'matches' && (
+        {(page === 'matches' || page === 'demos') && (
           <>
-            <h1 className="text-3xl font-extrabold tracking-tight">Matches</h1>
+            <h1 className="text-[44px] leading-[1.05] font-extrabold tracking-tighter">Matches</h1>
+            <MatchesTabs current={page} />
             {/* Always set here: onboarding is not done before a Steam64 ID is linked. */}
-            {me.data.steam64Id && <DemosPanel steam64Id={me.data.steam64Id} />}
+            {page === 'matches' && me.data.steam64Id && <MatchesPage steam64Id={me.data.steam64Id} />}
+            {page === 'demos' && me.data.steam64Id && <DemosPanel steam64Id={me.data.steam64Id} />}
           </>
         )}
 

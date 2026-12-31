@@ -395,13 +395,18 @@ describe('StatsService', () => {
   });
 
   describe('listMatches', () => {
-    it('newest first, limited', async () => {
-      await service.listMatches(STEAM64_ID, { limit: 20 });
-      expect(matches.find).toHaveBeenCalledWith({ where: { steam64Id: STEAM64_ID }, order: { finishedAt: 'DESC' }, take: 20 });
+    it('newest first (matchId breaks ties), limited, from the offset', async () => {
+      await service.listMatches(STEAM64_ID, { limit: 20, offset: 40 });
+      expect(matches.find).toHaveBeenCalledWith({
+        where: { steam64Id: STEAM64_ID },
+        order: { finishedAt: 'DESC', matchId: 'DESC' },
+        skip: 40,
+        take: 20,
+      });
     });
 
     it('only one map when asked', async () => {
-      await service.listMatches(STEAM64_ID, { map: 'de_nuke', limit: 50 });
+      await service.listMatches(STEAM64_ID, { map: 'de_nuke', limit: 50, offset: 0 });
       expect(matches.find.mock.calls[0][0].where).toEqual({ steam64Id: STEAM64_ID, mapName: 'de_nuke' });
     });
   });

@@ -28,7 +28,7 @@ export class DemosQueryDto {
   limit: number = 20;
 }
 
-/** GET /players/:steam64Id/matches?map=&limit= */
+/** GET /players/:steam64Id/matches?map=&limit=&offset= */
 export class MatchesQueryDto {
   @ApiPropertyOptional({ example: 'de_inferno', description: 'Only matches on this map' })
   @IsOptional()
@@ -43,4 +43,17 @@ export class MatchesQueryDto {
   @Min(1)
   @Max(200)
   limit: number = 50;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    maximum: 100000,
+    default: 0,
+    description: 'Skip this many matches first (newest first), to page through older ones',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  offset: number = 0;
 }

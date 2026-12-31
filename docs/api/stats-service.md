@@ -44,6 +44,7 @@ An **unknown player** gets 404 on the profile route, but 200 with an empty array
 | `to` | query | `history` | Optional ISO 8601 date-time. Only snapshots at or before it. |
 | `map` | query | `matches` | Optional, at most 32 characters, e.g. `de_inferno`. |
 | `limit` | query | `matches` | Optional integer 1–200, default 50. |
+| `offset` | query | `matches` | Optional integer 0–100000, default 0. Skips that many matches first, to page through older ones. |
 | `limit` | query | `demos` | Optional integer 1–100, default 20. |
 
 Unknown query parameters are rejected with 400 (`forbidNonWhitelisted`).
@@ -148,7 +149,10 @@ Most played map first.
 
 ### `GET /players/{steam64Id}/matches`: match list
 
-Newest first, at most `limit` matches, optionally only on `map`.
+Newest first, at most `limit` matches, optionally only on `map`. Matches with the same
+`finishedAt` are ordered by `matchId`, so the order is the same on every request. To page
+through all matches, ask for `offset=0`, then `offset=50`, `offset=100` … (with `limit=50`)
+until a page comes back with fewer than `limit` matches.
 
 ```json
 [

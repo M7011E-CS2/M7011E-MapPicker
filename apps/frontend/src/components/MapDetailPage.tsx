@@ -129,7 +129,8 @@ export function MapDetailPage({ steam64Id, mapName }: MapDetailPageProps) {
     )
   }
 
-  if (maps.isError) {
+  // Only without data: a failed background refetch keeps what is already on screen.
+  if (maps.data === undefined) {
     return (
       <div role="alert" className="flex flex-col items-start gap-4">
         <h1 className="text-3xl font-extrabold tracking-tight">Could not load this map</h1>
@@ -169,8 +170,8 @@ export function MapDetailPage({ steam64Id, mapName }: MapDetailPageProps) {
           </p>
           <p className="text-muted">Last played {formatDate(map.lastPlayedAt)}</p>
         </div>
-        {/* 380 × 240 (or taller with the text) from lg; full width and 200 px high below. */}
-        <div className="relative h-50 shrink-0 basis-full lg:h-auto lg:min-h-60 lg:basis-95 lg:self-stretch">
+        {/* At least 380 × 300 from lg (taller with the text), so the roof and sun are not cropped; full width and 200 px high below. */}
+        <div className="relative h-50 shrink-0 basis-full lg:h-auto lg:min-h-75 lg:basis-95 lg:self-stretch">
           <MapArt mapName={map.mapName} className="absolute inset-0 h-full w-full" />
         </div>
       </section>
@@ -178,12 +179,14 @@ export function MapDetailPage({ steam64Id, mapName }: MapDetailPageProps) {
       <MapNumbers map={map} allMaps={maps.data} />
 
       {/* Only the matches failed: keep everything above, show the problem here. */}
+      {/* Error and loading only when no matches are loaded yet: a failed background refetch
+          keeps the chart and table that are already on screen. */}
       {matches.isPending && (
         <p role="status" className="mt-11 text-muted">
           Loading your matches…
         </p>
       )}
-      {matches.isError && (
+      {matches.isError && matches.data === undefined && (
         <div role="alert" className="mt-11 flex flex-col items-start gap-4">
           <p className="text-muted">Could not load your matches on {label}.</p>
           <button type="button" onClick={() => matches.refetch()} className={primaryButton}>
@@ -191,7 +194,7 @@ export function MapDetailPage({ steam64Id, mapName }: MapDetailPageProps) {
           </button>
         </div>
       )}
-      {matches.isSuccess && matches.data.length > 0 && (
+      {matches.data !== undefined && matches.data.length > 0 && (
         <div className="mt-11 flex flex-col gap-11">
           <section>
             <h2 className="mb-3.5 text-2xl font-bold tracking-tight">

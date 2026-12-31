@@ -193,7 +193,9 @@ export function MapsPage({ steam64Id }: { steam64Id: string }) {
     )
   }
 
-  if (maps.isError) {
+  // Only without data: a failed background refetch (e.g. while polling after an import) keeps
+  // the maps that are already on screen. TanStack Query keeps the old data in that case.
+  if (maps.data === undefined) {
     return (
       <div role="alert" className="flex flex-col items-start gap-4">
         <h1 className="text-3xl font-extrabold tracking-tight">Could not load your maps</h1>
