@@ -126,6 +126,8 @@ Most played map first.
     "deaths": 30,
     "headshotPercentage": 0.5,
     "averageDamagePerRound": 80,
+    "rounds": 60,
+    "averageLeetifyRating": 0.0712,
     "multi3k": 3,
     "multi4k": 0,
     "multi5k": 0,
@@ -135,6 +137,12 @@ Most played map first.
 ```
 
 - `winrate`, `headshotPercentage` and `averageDamagePerRound` are computed by MapPick from raw counts.
+- `rounds` is the number of rounds played on the map (`rounds_won + rounds_lost`, summed).
+- `averageLeetifyRating` is **calculated by MapPick, not a score from Leetify**: the player's own
+  match ratings on this map, weighted by rounds (`SUM(rating × rounds) / SUM(rounds)`), on
+  Leetify's raw scale (e.g. `0.0342`). A match rating is already a per-round average, so a long
+  match counts more than a short one. `null` if the matches have no rounds. It is never averaged
+  across players, and no other Leetify score is averaged.
 - `headshotPercentage` and `averageDamagePerRound` count only matches that have the detail data.
   They are `null` if none do.
 

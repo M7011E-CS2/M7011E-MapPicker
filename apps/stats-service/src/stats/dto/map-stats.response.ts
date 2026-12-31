@@ -47,6 +47,19 @@ export class MapStatsResponse {
   })
   averageDamagePerRound: number | null;
 
+  @ApiProperty({ example: 274, description: 'Rounds played on this map, summed over the matches' })
+  rounds: number;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 0.0342,
+    description:
+      "The player's average Leetify Rating on this map, on Leetify's raw scale. Calculated by MapPick from the " +
+      "player's match ratings, weighted by rounds played; not a score from Leetify. null if the matches have no rounds",
+  })
+  averageLeetifyRating: number | null;
+
   @ApiProperty({ example: 3, description: 'Rounds with exactly 3 kills, summed over the matches' })
   multi3k: number;
 

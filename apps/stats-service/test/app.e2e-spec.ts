@@ -416,6 +416,8 @@ describe('stats-service (e2e, real Postgres)', () => {
           deaths: 30,
           headshotPercentage: 0.5, // 30 headshot kills / 60 kills
           averageDamagePerRound: 80, // 4800 damage / 60 rounds
+          rounds: 60,
+          averageLeetifyRating: 0.0712, // every match has the same rating
           multi3k: 3,
           multi4k: 0,
           multi5k: 0,
@@ -461,6 +463,32 @@ describe('stats-service (e2e, real Postgres)', () => {
         .set('Authorization', `Bearer ${await token()}`);
       // m2 has no headshot or damage data, so only m1's 20 kills / 20 rounds count.
       expect(res.body[0]).toMatchObject({ matches: 2, kills: 40, headshotPercentage: 0.5, averageDamagePerRound: 80 });
+    });
+
+    it('averages the Leetify Rating weighted by rounds, not per match', async () => {
+      await matches.handle(
+        matchesEvent(ALICE, [
+          { ...match('m1', 'de_dust2', 'win'), roundsWon: 13, roundsLost: 3, leetifyRating: 0.1 }, // 16 rounds
+          { ...match('m2', 'de_dust2', 'loss'), roundsWon: 14, roundsLost: 16, leetifyRating: -0.02 }, // 30 rounds
+        ]),
+      );
+      const res = await request(app.getHttpServer())
+        .get(`/players/${ALICE}/maps`)
+        .set('Authorization', `Bearer ${await token()}`);
+      // (0.1 × 16 + -0.02 × 30) / 46 = 1 / 46 ≈ 0.0217. The plain average would be 0.04.
+      expect(res.body[0]).toMatchObject({ mapName: 'de_dust2', rounds: 46 });
+      expect(typeof res.body[0].averageLeetifyRating).toBe('number');
+      expect(res.body[0].averageLeetifyRating).toBeCloseTo(1 / 46, 6);
+    });
+
+    it('average Leetify Rating is null when the matches have no rounds', async () => {
+      await matches.handle(
+        matchesEvent(ALICE, [{ ...match('m1', 'de_train', 'tie'), roundsWon: 0, roundsLost: 0 }]),
+      );
+      const res = await request(app.getHttpServer())
+        .get(`/players/${ALICE}/maps`)
+        .set('Authorization', `Bearer ${await token()}`);
+      expect(res.body[0]).toMatchObject({ mapName: 'de_train', rounds: 0, averageLeetifyRating: null });
     });
 
     it("only returns the requested player's matches", async () => {
