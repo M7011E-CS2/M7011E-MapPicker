@@ -1,0 +1,102 @@
+import type { ReactNode } from 'react'
+import type { MapStats } from '../api/stats'
+import { MIN_MATCHES, mapLabel } from '../maps'
+
+interface MapTableProps {
+  /** Ranked maps, best first (from rankMaps). */
+  ranked: MapStats[]
+  /** Maps with too few matches to rank. */
+  unranked: MapStats[]
+  /** Shown next to the heading (import time and the "Import again" button). */
+  actions: ReactNode
+}
+
+/** Shown instead of a number we don't have. */
+const NO_VALUE = '–'
+
+/** Kills / deaths from the raw counts. No value with 0 deaths (can't divide by 0). */
+function formatKd(map: MapStats): string {
+  return map.deaths === 0 ? NO_VALUE : (map.kills / map.deaths).toFixed(2)
+}
+
+function formatAdr(map: MapStats): string {
+  return map.averageDamagePerRound === null ? NO_VALUE : map.averageDamagePerRound.toFixed(1)
+}
+
+/** headshotPercentage is 0–1. */
+function formatHeadshots(map: MapStats): string {
+  return map.headshotPercentage === null ? NO_VALUE : `${Math.round(map.headshotPercentage * 100)}%`
+}
+
+const headCell = 'px-3 py-3.5 text-sm font-medium text-muted'
+const bodyCell = 'px-3 py-3.75 text-right'
+
+/** Every ranked map with its win rate and stats, best first. */
+export function MapTable({ ranked, unranked, actions }: MapTableProps) {
+  return (
+    <section>
+      <div className="mb-3.5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+        <h2 id="maps-table-heading" className="text-2xl font-bold tracking-tight">
+          Your maps by win rate
+        </h2>
+        {actions}
+      </div>
+
+      {/* Scrolls sideways inside its own box on a phone. Focusable, so it can scroll by keyboard. */}
+      <div
+        role="region"
+        aria-labelledby="maps-table-heading"
+        tabIndex={0}
+        className="overflow-x-auto rounded-xl bg-elevated focus-visible:outline-2 focus-visible:outline-accent"
+      >
+        <table className="w-full min-w-190 text-base tabular-nums">
+          <thead>
+            <tr className="border-b border-border">
+              <th scope="col" className={`${headCell} w-[20%] pl-6 text-left`}>Map</th>
+              <th scope="col" className={`${headCell} w-[34%] text-left`}>Win rate</th>
+              <th scope="col" className={`${headCell} w-[16%] text-right`}>Won, lost, tied</th>
+              <th scope="col" className={`${headCell} w-[10%] text-right`}>K/D</th>
+              <th scope="col" className={`${headCell} w-[10%] text-right`}>ADR</th>
+              <th scope="col" className={`${headCell} w-[10%] pr-6 text-right`}>HS%</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ranked.map((map, index) => {
+              const winPercent = Math.round(map.winrate * 100)
+              // The recommended (first) map is pink, the others grey.
+              const barColour = index === 0 ? 'bg-accent' : 'bg-muted'
+              return (
+                <tr key={map.mapName} className="border-b border-card-hover last:border-b-0">
+                  <th scope="row" className="py-3.75 pr-3 pl-6 text-left font-bold">
+                    {mapLabel(map.mapName)}
+                  </th>
+                  <td className="px-3 py-3.75">
+                    <div className="flex items-center gap-3.5">
+                      <b className="w-10">{winPercent}%</b>
+                      <span aria-hidden="true" className="h-2 flex-1 rounded bg-border">
+                        <span className={`block h-2 rounded ${barColour}`} style={{ width: `${winPercent}%` }} />
+                      </span>
+                    </div>
+                  </td>
+                  <td className={bodyCell}>
+                    {map.wins}–{map.losses}–{map.ties}
+                  </td>
+                  <td className={bodyCell}>{formatKd(map)}</td>
+                  <td className={bodyCell}>{formatAdr(map)}</td>
+                  <td className={`${bodyCell} pr-6`}>{formatHeadshots(map)}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {unranked.length > 0 && (
+        <p className="mt-4.5 text-muted">
+          Not ranked yet, a map needs {MIN_MATCHES} matches:{' '}
+          {unranked.map(map => `${mapLabel(map.mapName)} (${map.matches})`).join(', ')}.
+        </p>
+      )}
+    </section>
+  )
+}

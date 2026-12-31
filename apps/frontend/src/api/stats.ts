@@ -1,0 +1,121 @@
+import { queryOptions } from '@tanstack/react-query'
+import { ApiError, apiFetch } from './client'
+
+// The player's imported Leetify data, from stats-service (/api/stats).
+
+/** The player's totals on one map (mirrors stats-service's MapStatsResponse). */
+export interface MapStats {
+  mapName: string
+  matches: number
+  wins: number
+  losses: number
+  ties: number
+  /** wins / matches (0–1), computed by MapPick from the match outcomes. */
+  winrate: number
+  kills: number
+  deaths: number
+  /** Headshot kills / kills (0–1). null if no match has headshot data. */
+  headshotPercentage: number | null
+  /** Total damage / rounds played. null if no match has damage data. */
+  averageDamagePerRound: number | null
+  multi3k: number
+  multi4k: number
+  multi5k: number
+  lastPlayedAt: string
+}
+
+/**
+ * One imported match (mirrors stats-service's MatchResponse). Every value is Leetify's own.
+ * The detail fields are null for matches imported before they were stored.
+ */
+export interface Match {
+  matchId: string
+  finishedAt: string
+  mapName: string
+  dataSource: string
+  outcome: 'win' | 'loss' | 'tie'
+  roundsWon: number
+  roundsLost: number
+  kills: number
+  deaths: number
+  leetifyRating: number
+  ctLeetifyRating: number | null
+  tLeetifyRating: number | null
+  assists: number | null
+  headshotKills: number | null
+  totalDamage: number | null
+  damagePerRound: number | null
+  roundsSurvived: number | null
+  mvps: number | null
+  multi3k: number | null
+  multi4k: number | null
+  multi5k: number | null
+}
+
+/**
+ * The player's Leetify profile (stats-service's ProfileResponse). It has more fields
+ * (win rate, ranks, skill ratings); only the import time is used so far.
+ */
+export interface StatsProfile {
+  /** When this data was imported. */
+  updatedAt: string
+}
+
+/** How many recent matches the Maps page shows for one map. */
+const RECENT_MATCHES_LIMIT = 8
+
+export const statsKeys = {
+  all: ['stats'] as const,
+  maps: (steam64Id: string) => [...statsKeys.all, 'maps', steam64Id] as const,
+  recentMatches: (steam64Id: string, mapName: string) =>
+    [...statsKeys.all, 'matches', steam64Id, mapName] as const,
+  profile: (steam64Id: string) => [...statsKeys.all, 'profile', steam64Id] as const,
+}
+
+function playerPath(steam64Id: string): string {
+  return `/stats/players/${encodeURIComponent(steam64Id)}`
+}
+
+/** Totals per map. An empty list means nothing has been imported yet. */
+export function getMapStats(steam64Id: string, signal?: AbortSignal): Promise<MapStats[]> {
+  return apiFetch<MapStats[]>(`${playerPath(steam64Id)}/maps`, { signal })
+}
+
+/** The latest matches on one map, newest first. */
+export function getRecentMatches(steam64Id: string, mapName: string, signal?: AbortSignal): Promise<Match[]> {
+  const query = new URLSearchParams({ map: mapName, limit: String(RECENT_MATCHES_LIMIT) })
+  return apiFetch<Match[]>(`${playerPath(steam64Id)}/matches?${query}`, { signal })
+}
+
+/**
+ * The profile, or null when nothing has been imported yet. stats-service answers 404 in that
+ * case, which is a normal state, not an error to show.
+ */
+export async function getStatsProfile(steam64Id: string, signal?: AbortSignal): Promise<StatsProfile | null> {
+  try {
+    return await apiFetch<StatsProfile>(playerPath(steam64Id), { signal })
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      return null
+    }
+    throw error
+  }
+}
+
+export const mapStatsQuery = (steam64Id: string) =>
+  queryOptions({
+    queryKey: statsKeys.maps(steam64Id),
+    queryFn: ({ signal }) => getMapStats(steam64Id, signal),
+  })
+
+export const recentMatchesQuery = (steam64Id: string, mapName: string) =>
+  queryOptions({
+    queryKey: statsKeys.recentMatches(steam64Id, mapName),
+    queryFn: ({ signal }) => getRecentMatches(steam64Id, mapName, signal),
+  })
+
+export const statsProfileQuery = (steam64Id: string) =>
+  queryOptions({
+    queryKey: statsKeys.profile(steam64Id),
+    queryFn: ({ signal }) => getStatsProfile(steam64Id, signal),
+  })
