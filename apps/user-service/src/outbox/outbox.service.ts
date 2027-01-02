@@ -5,6 +5,7 @@ import {
   type EventEnvelope,
   type ImportRequestedEvent,
   type PlayerLinkedEvent,
+  type PlayerProfileUpdatedEvent,
   type PlayerUnlinkedEvent,
   type UserDeletedEvent,
 } from 'contracts';
@@ -15,6 +16,7 @@ import { OutboxEvent } from './outbox-event.entity.js';
 interface OutboxEvents {
   [Events.PlayerLinked]: PlayerLinkedEvent;
   [Events.PlayerUnlinked]: PlayerUnlinkedEvent;
+  [Events.PlayerProfileUpdated]: PlayerProfileUpdatedEvent;
   [Events.ImportRequested]: ImportRequestedEvent;
   [Events.UserDeleted]: UserDeletedEvent;
 }

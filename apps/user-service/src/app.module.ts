@@ -9,6 +9,7 @@ import { MessagingModule } from './messaging/messaging.module.js';
 import { CreateUsers1765670400000 } from './migrations/1765670400000-CreateUsers.js';
 import { UniqueSteam64Id1765756800000 } from './migrations/1765756800000-UniqueSteam64Id.js';
 import { CreateOutboxEvents1798664400000 } from './migrations/1798664400000-CreateOutboxEvents.js';
+import { AddDisplayName1798880400000 } from './migrations/1798880400000-AddDisplayName.js';
 import { OutboxEvent } from './outbox/outbox-event.entity.js';
 import { User } from './users/user.entity.js';
 import { UsersModule } from './users/users.module.js';
@@ -24,7 +25,12 @@ import { UsersModule } from './users/users.module.js';
         // In Kubernetes it comes from the user-service-db Secret (same as stats-service).
         url: config.getOrThrow<string>('DATABASE_URL'), // fail fast if missing
         entities: [User, OutboxEvent],
-        migrations: [CreateUsers1765670400000, UniqueSteam64Id1765756800000, CreateOutboxEvents1798664400000],
+        migrations: [
+          CreateUsers1765670400000,
+          UniqueSteam64Id1765756800000,
+          CreateOutboxEvents1798664400000,
+          AddDisplayName1798880400000,
+        ],
         migrationsRun: true,
         synchronize: false,
       }),

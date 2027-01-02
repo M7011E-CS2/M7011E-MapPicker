@@ -9,6 +9,7 @@ export const Events = {
   MatchesImported: 'matches.imported',
   PlayerLinked: 'player.linked',
   PlayerUnlinked: 'player.unlinked',
+  PlayerProfileUpdated: 'player.profile_updated',
   MapWinrateUpdated: 'map_winrate.updated',
   DemoUploaded: 'demo.uploaded',
   DemoProcessing: 'demo.processing',
@@ -45,6 +46,20 @@ export interface PlayerLinkedEvent extends EventEnvelope {
  */
 export interface PlayerUnlinkedEvent extends EventEnvelope {
   steam64Id: string;   // 17 digits
+}
+
+/**
+ * How a player appears to others. Carries the whole profile, not only what changed: consumers overwrite.
+ * Publisher: user-service, when the display name or the Steam64 ID changes, and on every import request (so a
+ * copy that is out of date corrects itself).
+ * Consumer: friend-service.
+ * displayName or steam64Id null = the user withdrew consent: delete what you have.
+ * Use occurredAt to skip an older event.
+ */
+export interface PlayerProfileUpdatedEvent extends EventEnvelope {
+  userId: string;             // Keycloak sub
+  steam64Id: string | null;   // 17 digits
+  displayName: string | null; // chosen by the user, not unique
 }
 
 /**
