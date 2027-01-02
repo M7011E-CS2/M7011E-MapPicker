@@ -165,6 +165,10 @@ describe('user-service (e2e, real Postgres)', () => {
     const linked = (steam64Id: string) => ['player.linked', { steam64Id }];
     const unlinked = (steam64Id: string) => ['player.unlinked', { steam64Id }];
     const importRequested = (steam64Id: string) => ['import.requested', { userId: USER_ID, steam64Id }];
+    const profileUpdated = (steam64Id: string | null, displayName: string | null) => [
+      'player.profile_updated',
+      { userId: USER_ID, steam64Id, displayName },
+    ];
     const deleted = ['user.deleted', { userId: USER_ID }];
 
     const user = async () => (await sql('SELECT * FROM users WHERE id = $1', [USER_ID]))[0];
@@ -240,6 +244,46 @@ describe('user-service (e2e, real Postgres)', () => {
 
       expect((await send('put', '/me/consent', { consentGiven: false })).status).toBe(200);
       expect(await events()).toEqual([unlinked(STEAM64_ID)]);
+    });
+
+    it('PUT /me/display-name → 401 without a token, 404 without a row, 409 without consent', async () => {
+      const body = { displayName: 'Rasmus' };
+      await request(app.getHttpServer()).put('/me/display-name').send(body).expect(401);
+      expect((await send('put', '/me/display-name', body)).status).toBe(404);
+      await send('get', '/me');
+      expect((await send('put', '/me/display-name', body)).status).toBe(409);
+      expect(await events()).toEqual([]);
+    });
+
+    it('display name: saved and sent once, sent again with every import, and removed with the consent', async () => {
+      await existingUser();
+      const res = await send('put', '/me/display-name', { displayName: 'Åsa 玩家' });
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ displayName: 'Åsa 玩家', steam64Id: STEAM64_ID, onboardingStep: 'done' });
+      expect((await send('put', '/me/display-name', { displayName: 'Åsa 玩家' })).status).toBe(200);
+      expect(await events()).toEqual([profileUpdated(STEAM64_ID, 'Åsa 玩家')]);
+
+      await sql('DELETE FROM outbox_events');
+      await send('post', '/me/import');
+      expect(await events()).toEqual([profileUpdated(STEAM64_ID, 'Åsa 玩家'), importRequested(STEAM64_ID)]);
+
+      await sql('DELETE FROM outbox_events');
+      expect((await send('put', '/me/consent', { consentGiven: false })).body).toMatchObject({ displayName: null });
+      expect((await user()).display_name).toBeNull();
+      expect(await events()).toEqual([unlinked(STEAM64_ID), profileUpdated(null, null)]);
+    });
+
+    it('a name chosen before the Steam64 ID is sent when the ID is linked', async () => {
+      await send('get', '/me');
+      await send('put', '/me/consent', { consentGiven: true });
+      await send('put', '/me/display-name', { displayName: 'Rasmus' });
+      expect(await events()).toEqual([]);
+      await send('put', '/me/steam64-id', { steam64Id: STEAM64_ID });
+      expect(await events()).toEqual([
+        linked(STEAM64_ID),
+        profileUpdated(STEAM64_ID, 'Rasmus'),
+        importRequested(STEAM64_ID),
+      ]);
     });
 
     it('DELETE /me → row gone, both events; a second time 204 without events', async () => {

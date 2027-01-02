@@ -13,6 +13,8 @@ export type OnboardingStep = 'consent' | 'steam64_id' | 'done'
 export interface Me {
   id: string
   steam64Id: string | null
+  /** What friends see. Chosen by the user; null until they pick one on the Friends page. */
+  displayName: string | null
   /** Short-lived signed link to the profile picture (use it directly in <img src>), or null. */
   avatarUrl: string | null
   consentGiven: boolean
@@ -31,6 +33,25 @@ export function steamIdErrorMessage(error: unknown): string {
     if (error.status === 409) return 'That Steam64 ID is already linked to another account.'
   }
   return 'Could not save your Steam64 ID. Try again in a moment.'
+}
+
+/** Same limits as the user-service, which counts characters after trimming. */
+const DISPLAY_NAME_MIN = 2
+const DISPLAY_NAME_MAX = 24
+
+/** Quick check before sending. The user-service also checks which characters are used. */
+export function isDisplayNameLength(name: string): boolean {
+  // Array.from counts characters; .length counts some of them (e.g. 𠀀) twice. NFC: "é" is one.
+  const length = Array.from(name.trim().normalize('NFC')).length
+  return length >= DISPLAY_NAME_MIN && length <= DISPLAY_NAME_MAX
+}
+
+/** Turns an error from PUT /users/me/display-name into a sentence for the user. */
+export function displayNameErrorMessage(error: unknown): string {
+  if (error instanceof ApiError && error.status === 400) {
+    return 'Use letters and digits. Space, _, - and . are allowed between them.'
+  }
+  return 'Could not save your name. Try again in a moment.'
 }
 
 /** Turns an error from POST /users/me/import into a sentence for the user. */
@@ -91,6 +112,14 @@ export function setSteam64Id(steam64Id: string): Promise<Me> {
   return apiFetch<Me>('/users/me/steam64-id', {
     method: 'PUT',
     body: JSON.stringify({ steam64Id }),
+  })
+}
+
+/** friend-service gets the name a few seconds later, through an event. */
+export function setDisplayName(displayName: string): Promise<Me> {
+  return apiFetch<Me>('/users/me/display-name', {
+    method: 'PUT',
+    body: JSON.stringify({ displayName }),
   })
 }
 

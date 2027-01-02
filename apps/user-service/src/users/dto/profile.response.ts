@@ -20,6 +20,14 @@ export class ProfileResponse {
   @ApiProperty({ nullable: true, type: String, example: '76561198000000000' })
   steam64Id: string | null;
 
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    example: 'Rasmus',
+    description: 'What friends see. Chosen by the user; null until they pick one',
+  })
+  displayName: string | null;
+
   @ApiProperty({ example: true })
   consentGiven: boolean;
 

@@ -21,7 +21,7 @@ import { User } from './user.entity.js';
 const IMPORT_COOLDOWN_SECONDS = 60;
 
 /**
- * Profile, consent, Steam64 ID and account deletion.
+ * Profile, consent, Steam64 ID, display name and account deletion.
  *
  * Every change that other services must know about runs in ONE transaction that
  *   1. locks the user's row (lockUser), so parallel requests for the same user wait for each other
@@ -79,8 +79,9 @@ export class UsersService {
    * Gives or withdraws consent. Returns the updated row, or null if the user has no row.
    *
    * Giving consent only sets the flag: there is no Steam64 ID yet, so nothing to tell anyone.
-   * Withdrawing also removes the personal data we hold (Steam64 ID and picture), and player.unlinked
-   * makes the other services delete theirs. Withdrawing twice changes nothing.
+   * Withdrawing also removes the personal data we hold (Steam64 ID, display name and
+   * picture). player.unlinked and an empty player.profile_updated make the other services delete
+   * theirs. Withdrawing twice changes nothing.
    */
   async updateConsent(userId: string, consentGiven: boolean): Promise<User | null> {
     let oldAvatarKey: string | null = null;
@@ -93,9 +94,16 @@ export class UsersService {
       if (consentGiven) {
         await manager.update(User, { id: userId }, { consentGiven: true });
       } else {
-        await manager.update(User, { id: userId }, { consentGiven: false, steam64Id: null, avatarKey: null });
+        await manager.update(
+          User,
+          { id: userId },
+          { consentGiven: false, steam64Id: null, displayName: null, avatarKey: null },
+        );
         if (user.steam64Id) {
           await this.outbox.add(manager, Events.PlayerUnlinked, { steam64Id: user.steam64Id });
+        }
+        if (user.displayName) {
+          await this.addProfileUpdated(manager, userId, null, null);
         }
         oldAvatarKey = user.avatarKey;
       }
@@ -138,6 +146,10 @@ export class UsersService {
           await this.outbox.add(manager, Events.PlayerUnlinked, { steam64Id: user.steam64Id });
         }
         await this.outbox.add(manager, Events.PlayerLinked, { steam64Id });
+        // Before the import: friend-service must know the new ID when the imported teammates arrive.
+        if (user.displayName) {
+          await this.addProfileUpdated(manager, userId, steam64Id, user.displayName);
+        }
         await this.outbox.add(manager, Events.ImportRequested, { userId, steam64Id });
         return manager.findOneBy(User, { id: userId });
       });
@@ -148,6 +160,34 @@ export class UsersService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Sets the name other players see. Returns the updated row, or null if the user has no row.
+   * The same name again changes nothing. The DTO has already trimmed, normalised and checked it.
+   *
+   * 409 if the user has not given consent yet (a name is personal data, same rule as Steam64 ID).
+   * Without a linked Steam64 ID the name is only saved: updateSteam64Id sends the event later.
+   */
+  async updateDisplayName(userId: string, displayName: string): Promise<User | null> {
+    return this.users.manager.transaction(async (manager) => {
+      const user = await this.lockUser(manager, userId);
+      if (!user) {
+        return null;
+      }
+      if (!user.consentGiven) {
+        throw new ConflictException('Consent must be given before choosing a display name');
+      }
+      if (user.displayName === displayName) {
+        return user;
+      }
+
+      await manager.update(User, { id: userId }, { displayName });
+      if (user.steam64Id) {
+        await this.addProfileUpdated(manager, userId, user.steam64Id, displayName);
+      }
+      return manager.findOneBy(User, { id: userId });
+    });
   }
 
   /**
@@ -177,6 +217,10 @@ export class UsersService {
         throw new HttpException('An import was requested less than a minute ago', HttpStatus.TOO_MANY_REQUESTS);
       }
 
+      // Nothing changed, but sending the profile again corrects a copy that is out of date.
+      if (user.displayName) {
+        await this.addProfileUpdated(manager, userId, user.steam64Id, user.displayName);
+      }
       await this.outbox.add(manager, Events.ImportRequested, { userId, steam64Id: user.steam64Id });
       return true;
     });
@@ -295,6 +339,19 @@ export class UsersService {
   /** SELECT … FOR UPDATE: other transactions that want this user's row wait until `manager`'s ends. */
   private async lockUser(manager: EntityManager, userId: string): Promise<User | null> {
     return manager.findOne(User, { where: { id: userId }, lock: { mode: 'pessimistic_write' } });
+  }
+
+  /**
+   * Adds player.profile_updated to the outbox, in the caller's transaction. The only place that
+   * builds this event. Both values null = the user withdrew consent, so consumers delete their copy.
+   */
+  private async addProfileUpdated(
+    manager: EntityManager,
+    userId: string,
+    steam64Id: string | null,
+    displayName: string | null,
+  ): Promise<void> {
+    await this.outbox.add(manager, Events.PlayerProfileUpdated, { userId, steam64Id, displayName });
   }
 
   /** Deletes a stored file; logs instead of failing, because a leftover file is harmless. */

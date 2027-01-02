@@ -7,8 +7,10 @@ export const Events = {
   ImportRequested: 'import.requested',
   ProfileImported: 'profile.imported',
   MatchesImported: 'matches.imported',
+  TeammatesImported: 'teammates.imported',
   PlayerLinked: 'player.linked',
   PlayerUnlinked: 'player.unlinked',
+  PlayerProfileUpdated: 'player.profile_updated',
   MapWinrateUpdated: 'map_winrate.updated',
   DemoUploaded: 'demo.uploaded',
   DemoProcessing: 'demo.processing',
@@ -45,6 +47,20 @@ export interface PlayerLinkedEvent extends EventEnvelope {
  */
 export interface PlayerUnlinkedEvent extends EventEnvelope {
   steam64Id: string;   // 17 digits
+}
+
+/**
+ * How a player appears to others. Carries the whole profile, not only what changed: consumers overwrite.
+ * Publisher: user-service, when the display name or the Steam64 ID changes, and on every import request (so a
+ * copy that is out of date corrects itself).
+ * Consumer: friend-service.
+ * displayName or steam64Id null = the user withdrew consent: delete what you have.
+ * Use occurredAt to skip an older event.
+ */
+export interface PlayerProfileUpdatedEvent extends EventEnvelope {
+  userId: string;             // Keycloak sub
+  steam64Id: string | null;   // 17 digits
+  displayName: string | null; // chosen by the user, not unique
 }
 
 /**
@@ -94,6 +110,18 @@ export interface MatchesImportedEvent extends EventEnvelope {
   userId: string;            // Keycloak sub of the account that requested the import
   steam64Id: string;         // 17 digits; the player the matches belong to. Consumers reject events without it.
   matches: ImportedMatch[];
+}
+
+/**
+ * Who the player recently played with, counted by Leetify.
+ * Publisher: leetify-service, after every profile import. Consumer: friend-service.
+ * Most of these people never agreed to anything: consumers may only store those who use the feature,
+ * and must never log the others. Carries the full current list, so consumers overwrite what they have.
+ */
+export interface TeammatesImportedEvent extends EventEnvelope {
+  userId: string;      // Keycloak sub of the account that requested the import
+  steam64Id: string;   // 17 digits; the player the list belongs to
+  teammates: { steam64Id: string; matches: number }[]; // [] = none
 }
 
 /** One match from the player's point of view. Values are Leetify's own, never recalculated. */

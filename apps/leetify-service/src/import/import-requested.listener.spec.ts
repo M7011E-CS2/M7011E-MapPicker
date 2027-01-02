@@ -62,7 +62,7 @@ describe('ImportRequestedListener', () => {
   let listener: ImportRequestedListener;
 
   beforeEach(() => {
-    // Default: the player has no recent matches, so only profile.imported is published.
+    // Default: the player has no recent matches, so matches.imported is not published.
     leetify = { getProfile: vi.fn(), getProfileMatches: vi.fn().mockResolvedValue([]) };
     amqp = { publish: vi.fn().mockResolvedValue(true) };
     listener = new ImportRequestedListener(
@@ -70,6 +70,9 @@ describe('ImportRequestedListener', () => {
       amqp as unknown as AmqpConnection,
     );
   });
+
+  /** The routing keys published, in order. */
+  const publishedKeys = () => amqp.publish.mock.calls.map(([, routingKey]) => routingKey);
 
   it('fetches the profile and publishes profile.imported (persistent)', async () => {
     leetify.getProfile.mockResolvedValue(profile);
@@ -146,7 +149,7 @@ describe('ImportRequestedListener', () => {
       await expect(listener.handle(event)).resolves.toBeUndefined();
 
       expect(leetify.getProfileMatches).toHaveBeenCalledWith(event.steam64Id);
-      expect(amqp.publish).toHaveBeenCalledTimes(2);
+      expect(publishedKeys()).toEqual([Events.ProfileImported, Events.MatchesImported, Events.TeammatesImported]);
       const [profileCall, matchesCall] = amqp.publish.mock.calls;
       expect(profileCall[1]).toBe(Events.ProfileImported);
       expect(matchesCall[0]).toBe(EXCHANGE);
@@ -188,13 +191,12 @@ describe('ImportRequestedListener', () => {
       expect(amqp.publish.mock.calls[1][2].matches[0].matchId).toBe('m1');
     });
 
-    it('publishes only profile.imported when the player has no matches', async () => {
+    it('is not published when the player has no matches', async () => {
       leetify.getProfile.mockResolvedValue(profile);
 
       await listener.handle(event);
 
-      expect(amqp.publish).toHaveBeenCalledTimes(1);
-      expect(amqp.publish.mock.calls[0][1]).toBe(Events.ProfileImported);
+      expect(publishedKeys()).toEqual([Events.ProfileImported, Events.TeammatesImported]);
     });
 
     it('match list not found (404) → still imports the profile', async () => {
@@ -202,8 +204,45 @@ describe('ImportRequestedListener', () => {
       leetify.getProfileMatches.mockRejectedValue(new LeetifyNotFoundError('/v3/profile/matches'));
 
       await expect(listener.handle(event)).resolves.toBeUndefined();
-      expect(amqp.publish).toHaveBeenCalledTimes(1);
-      expect(amqp.publish.mock.calls[0][1]).toBe(Events.ProfileImported);
+      expect(publishedKeys()).toEqual([Events.ProfileImported, Events.TeammatesImported]);
+    });
+  });
+
+  describe('teammates.imported', () => {
+    it('is published last, from the profile response, with the same occurredAt', async () => {
+      leetify.getProfile.mockResolvedValue({
+        ...profile,
+        recent_teammates: [
+          { steam64_id: '76561198000000001', recent_matches_count: 11 },
+          { steam64_id: 'not-an-id', recent_matches_count: 4 },
+        ],
+      });
+      leetify.getProfileMatches.mockResolvedValue([leetifyMatch('m1', 13, 7)]);
+
+      await expect(listener.handle(event)).resolves.toBeUndefined();
+
+      expect(amqp.publish).toHaveBeenLastCalledWith(
+        EXCHANGE,
+        Events.TeammatesImported,
+        {
+          eventId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+          occurredAt: amqp.publish.mock.calls[0][2].occurredAt,
+          userId: event.userId,
+          steam64Id: event.steam64Id,
+          teammates: [{ steam64Id: '76561198000000001', matches: 11 }],
+        },
+        { persistent: true },
+      );
+      expect(leetify.getProfile).toHaveBeenCalledTimes(1); // no extra request to Leetify
+    });
+
+    it('is published with an empty list when Leetify sent no teammates', async () => {
+      leetify.getProfile.mockResolvedValue(profile);
+
+      await listener.handle(event);
+
+      expect(amqp.publish.mock.lastCall?.[1]).toBe(Events.TeammatesImported);
+      expect(amqp.publish.mock.lastCall?.[2].teammates).toEqual([]);
     });
   });
 

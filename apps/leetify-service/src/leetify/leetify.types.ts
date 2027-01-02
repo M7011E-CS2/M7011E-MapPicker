@@ -16,6 +16,13 @@ export interface LeetifyProfile {
   ranks: LeetifyRanks;
   rating?: LeetifyRating; // may be missing (e.g. private profile)
   recent_matches: LeetifyRecentMatch[];
+  recent_teammates?: LeetifyTeammate[]; // may be missing (e.g. private profile)
+}
+
+/** Someone the player recently played with. */
+export interface LeetifyTeammate {
+  steam64_id: string;
+  recent_matches_count: number;
 }
 
 /** Leetify's profile ratings, each on Leetify's own scale. Never rescale. */

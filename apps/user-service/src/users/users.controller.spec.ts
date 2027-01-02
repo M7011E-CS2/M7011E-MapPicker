@@ -13,6 +13,7 @@ describe('UsersController', () => {
     deleteAccount: vi.fn(),
     updateConsent: vi.fn(),
     updateSteam64Id: vi.fn(),
+    updateDisplayName: vi.fn(),
     setAvatar: vi.fn(),
     removeAvatar: vi.fn(),
     getAvatarUrl: vi.fn(),
@@ -93,7 +94,7 @@ describe('UsersController', () => {
   describe('GET /users/me', () => {
     it('returns the profile with the next onboarding step', async () => {
       const createdAt = new Date('2026-12-14T12:00:00Z');
-      const profile = { id: 'user-1', avatarKey: null, steam64Id: null, consentGiven: false, createdAt } as User;
+      const profile = { id: 'user-1', avatarKey: null, steam64Id: null, displayName: null, consentGiven: false, createdAt } as User;
       usersService.findOrCreate.mockResolvedValue(profile);
       usersService.onboardingStep.mockReturnValue('consent');
 
@@ -101,6 +102,7 @@ describe('UsersController', () => {
         id: 'user-1',
         avatarUrl: null,
         steam64Id: null,
+        displayName: null,
         consentGiven: false,
         createdAt,
         onboardingStep: 'consent',
@@ -145,6 +147,25 @@ describe('UsersController', () => {
       usersService.updateSteam64Id.mockResolvedValue(null);
 
       await expect(controller.updateMySteam64Id(caller, { steam64Id: '76561198000000000' })).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
+
+  describe('PUT /users/me/display-name', () => {
+    it("sets the caller's display name and returns the profile", async () => {
+      usersService.updateDisplayName.mockResolvedValue({ id: 'user-1', displayName: 'Rasmus' } as User);
+
+      const result = await controller.updateMyDisplayName(caller, { displayName: 'Rasmus' });
+
+      expect(usersService.updateDisplayName).toHaveBeenCalledWith('user-1', 'Rasmus');
+      expect(result).toMatchObject({ id: 'user-1', displayName: 'Rasmus' });
+    });
+
+    it('throws 404 when the caller has no user row', async () => {
+      usersService.updateDisplayName.mockResolvedValue(null);
+
+      await expect(controller.updateMyDisplayName(caller, { displayName: 'Rasmus' })).rejects.toThrow(
         NotFoundException,
       );
     });

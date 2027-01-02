@@ -75,6 +75,12 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api\/demos/, '') || '/',
       },
+      // /api/friends/requests -> friend-service /requests
+      '/api/friends': {
+        target: process.env.FRIEND_SERVICE_URL ?? 'http://localhost:3007',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/friends/, '') || '/',
+      },
     },
   },
 })

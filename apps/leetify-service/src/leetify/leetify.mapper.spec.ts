@@ -1,5 +1,5 @@
-import type { LeetifyMatch } from './leetify.types.js';
-import { toImportedMatch, toPlayerRanks, toSkillRatings } from './leetify.mapper.js';
+import type { LeetifyMatch, LeetifyTeammate } from './leetify.types.js';
+import { toImportedMatch, toPlayerRanks, toSkillRatings, toTeammates } from './leetify.mapper.js';
 
 const STEAM_ID = '76561198034202275';
 
@@ -91,6 +91,40 @@ describe('toSkillRatings', () => {
 
   it('turns a single missing rating into null', () => {
     expect(toSkillRatings({ aim: 80 })).toMatchObject({ aim: 80, clutch: null, tLeetify: null });
+  });
+});
+
+describe('toTeammates', () => {
+  const valid = { steam64_id: '76561198000000001', recent_matches_count: 11 };
+
+  it('maps the ID and the count as-is', () => {
+    expect(toTeammates([valid, { steam64_id: '76561198000000002', recent_matches_count: 1 }])).toEqual([
+      { steam64Id: '76561198000000001', matches: 11 },
+      { steam64Id: '76561198000000002', matches: 1 },
+    ]);
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['empty', []],
+  ])('returns [] when the list is %s', (_, teammates) => {
+    expect(toTeammates(teammates)).toEqual([]);
+  });
+
+  it.each([
+    ['ID too short', { ...valid, steam64_id: '123' }],
+    ['ID not digits', { ...valid, steam64_id: '7656119800000000x' }],
+    ['ID missing', { recent_matches_count: 5 }],
+    ['count 0', { ...valid, recent_matches_count: 0 }],
+    ['count negative', { ...valid, recent_matches_count: -1 }],
+    ['count not whole', { ...valid, recent_matches_count: 2.5 }],
+    ['count a string', { ...valid, recent_matches_count: '5' }],
+    ['count missing', { steam64_id: valid.steam64_id }],
+  ])('skips only the bad entry (%s)', (_, bad) => {
+    expect(toTeammates([bad as unknown as LeetifyTeammate, valid])).toEqual([
+      { steam64Id: '76561198000000001', matches: 11 },
+    ]);
   });
 });
 

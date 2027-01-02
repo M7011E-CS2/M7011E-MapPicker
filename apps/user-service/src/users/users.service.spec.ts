@@ -123,7 +123,7 @@ describe('UsersService', () => {
   const OLD_ID = '76561198000000001';
   const NEW_ID = '76561198000000002';
   const row = (fields: Partial<User> = {}) =>
-    ({ id: 'user-1', consentGiven: true, steam64Id: OLD_ID, avatarKey: null, ...fields }) as User;
+    ({ id: 'user-1', consentGiven: true, steam64Id: OLD_ID, displayName: null, avatarKey: null, ...fields }) as User;
   /** The events added to the outbox, in order. Fails if one was not added with the transaction's manager. */
   const events = () =>
     outbox.add.mock.calls.map(([usedManager, routingKey, payload]) => {
@@ -152,7 +152,7 @@ describe('UsersService', () => {
       expect(manager.update).toHaveBeenCalledExactlyOnceWith(
         User,
         { id: 'user-1' },
-        { consentGiven: false, steam64Id: null, avatarKey: null },
+        { consentGiven: false, steam64Id: null, displayName: null, avatarKey: null },
       );
       expect(events()).toEqual([['player.unlinked', { steam64Id: OLD_ID }]]);
       expect(storage.delete).toHaveBeenCalledExactlyOnceWith('avatars/user-1/a.webp');
@@ -162,6 +162,18 @@ describe('UsersService', () => {
       manager.findOne.mockResolvedValue(row({ steam64Id: null }));
       await service.updateConsent('user-1', false);
       expect(events()).toEqual([]);
+    });
+
+    it.each([
+      ['with', OLD_ID, [['player.unlinked', { steam64Id: OLD_ID }]]],
+      ['without', null, []],
+    ])('withdraw with a display name, %s a Steam64 ID → an empty player.profile_updated', async (_, steam64Id, before) => {
+      manager.findOne.mockResolvedValue(row({ steam64Id, displayName: 'Rasmus' }));
+      await service.updateConsent('user-1', false);
+      expect(events()).toEqual([
+        ...before,
+        ['player.profile_updated', { userId: 'user-1', steam64Id: null, displayName: null }],
+      ]);
     });
 
     it('withdraw: the transaction fails → the file is kept', async () => {
@@ -214,6 +226,18 @@ describe('UsersService', () => {
       ]);
     });
 
+    it('with a display name: player.profile_updated with the new ID, before the import', async () => {
+      manager.findOne.mockResolvedValue(row({ displayName: 'Rasmus' }));
+
+      await service.updateSteam64Id('user-1', NEW_ID);
+      expect(events()).toEqual([
+        ['player.unlinked', { steam64Id: OLD_ID }],
+        ['player.linked', { steam64Id: NEW_ID }],
+        ['player.profile_updated', { userId: 'user-1', steam64Id: NEW_ID, displayName: 'Rasmus' }],
+        ['import.requested', { userId: 'user-1', steam64Id: NEW_ID }],
+      ]);
+    });
+
     it('the same ID → no change, no events', async () => {
       const current = row();
       manager.findOne.mockResolvedValue(current);
@@ -257,12 +281,67 @@ describe('UsersService', () => {
     });
   });
 
+  describe('updateDisplayName', () => {
+    it('a new name: saves it and sends player.profile_updated', async () => {
+      const updated = row({ displayName: 'Rasmus' });
+      manager.findOne.mockResolvedValue(row({ displayName: 'Old' }));
+      manager.findOneBy.mockResolvedValue(updated);
+
+      await expect(service.updateDisplayName('user-1', 'Rasmus')).resolves.toBe(updated);
+      expect(manager.update).toHaveBeenCalledExactlyOnceWith(User, { id: 'user-1' }, { displayName: 'Rasmus' });
+      expect(events()).toEqual([
+        ['player.profile_updated', { userId: 'user-1', steam64Id: OLD_ID, displayName: 'Rasmus' }],
+      ]);
+    });
+
+    it('no linked Steam64 ID → saved, no event', async () => {
+      manager.findOne.mockResolvedValue(row({ steam64Id: null }));
+
+      await service.updateDisplayName('user-1', 'Rasmus');
+      expect(manager.update).toHaveBeenCalledWith(User, { id: 'user-1' }, { displayName: 'Rasmus' });
+      expect(events()).toEqual([]);
+    });
+
+    it('the same name → no change, no events', async () => {
+      const current = row({ displayName: 'Rasmus' });
+      manager.findOne.mockResolvedValue(current);
+
+      await expect(service.updateDisplayName('user-1', 'Rasmus')).resolves.toBe(current);
+      expect(manager.update).not.toHaveBeenCalled();
+      expect(events()).toEqual([]);
+    });
+
+    it('throws 409 when consent has not been given', async () => {
+      manager.findOne.mockResolvedValue(row({ consentGiven: false, steam64Id: null }));
+
+      await expect(service.updateDisplayName('user-1', 'Rasmus')).rejects.toThrow(ConflictException);
+      expect(manager.update).not.toHaveBeenCalled();
+    });
+
+    it('returns null when the user has no row', async () => {
+      manager.findOne.mockResolvedValue(null);
+
+      await expect(service.updateDisplayName('missing', 'Rasmus')).resolves.toBeNull();
+      expect(manager.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('requestImport', () => {
     it('sends import.requested', async () => {
       manager.findOne.mockResolvedValue(row());
 
       await expect(service.requestImport('user-1')).resolves.toBe(true);
       expect(events()).toEqual([['import.requested', { userId: 'user-1', steam64Id: OLD_ID }]]);
+    });
+
+    it('with a display name: sends the profile again, before the import', async () => {
+      manager.findOne.mockResolvedValue(row({ displayName: 'Rasmus' }));
+
+      await service.requestImport('user-1');
+      expect(events()).toEqual([
+        ['player.profile_updated', { userId: 'user-1', steam64Id: OLD_ID, displayName: 'Rasmus' }],
+        ['import.requested', { userId: 'user-1', steam64Id: OLD_ID }],
+      ]);
     });
 
     it.each([

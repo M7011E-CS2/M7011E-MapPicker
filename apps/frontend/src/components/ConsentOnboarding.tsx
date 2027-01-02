@@ -35,8 +35,9 @@ export function ConsentOnboarding() {
           <li>your stats from CS2 demos that you or other players in the match upload.</li>
         </ul>
         <p className="mb-5 text-sm text-muted">
-          Your name and email stay with the login provider and are never stored by MapPick. You can
-          delete your account and all its data at any time.
+          Your email stays with the login provider and is never stored by MapPick. If you choose a
+          display name, we store it so friends can see it. You can delete your account and all its
+          data at any time.
         </p>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">

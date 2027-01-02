@@ -9,31 +9,30 @@ import {
   type ImportRequestedEvent,
   type MatchesImportedEvent,
   type ProfileImportedEvent,
+  type TeammatesImportedEvent,
 } from 'contracts';
 import { LeetifyNotFoundError } from '../leetify/leetify.errors.js';
-import { toImportedMatch, toPlayerRanks, toSkillRatings } from '../leetify/leetify.mapper.js';
+import { STEAM64_ID, toImportedMatch, toPlayerRanks, toSkillRatings, toTeammates } from '../leetify/leetify.mapper.js';
 import { LeetifyService } from '../leetify/leetify.service.js';
 import type { LeetifyMatch, LeetifyProfile } from '../leetify/leetify.types.js';
 
-/** A Steam64 ID is exactly 17 digits. */
-const STEAM64_ID = /^\d{17}$/;
-
 /**
  * Handles `import.requested`: fetch the player's Leetify profile and recent matches
- * (through the Redis cache), then publish `profile.imported` and `matches.imported`.
+ * (through the Redis cache), then publish `profile.imported`, `matches.imported` and
+ * `teammates.imported` (the teammates are part of the profile response).
  *
- * Both are fetched BEFORE anything is published, so a Leetify failure halfway never
+ * Everything is fetched BEFORE anything is published, so a Leetify failure halfway never
  * leaves consumers with only half an import.
  *
  * Outcomes (manual ack, AGENTS.md rules 5–6):
  * - success                     → publish, then ack (return)
  * - invalid message             → Nack(false): straight to the dead-letter queue, retrying can't fix it
  * - player not on Leetify (404) → ack: nothing to import, retrying can't fix it
- * - no match list (404)         → publish the profile only
+ * - no match list (404)         → publish the profile and the teammates only
  * - Leetify unavailable / other → throw → nack → dead-letter queue (the client already retried)
  *
  * Idempotent: handling the same event twice only publishes the same data again.
- * Consumers overwrite profiles by steam64Id and skip matches they already stored.
+ * Consumers overwrite profiles and teammates, and skip matches they already stored.
  */
 @Injectable()
 export class ImportRequestedListener {
@@ -94,7 +93,19 @@ export class ImportRequestedListener {
       };
       await this.amqp.publish(EXCHANGE, Events.MatchesImported, matchesImported, { persistent: true });
     }
-    this.logger.log(`Import ${event.eventId}: published profile.imported and ${matches.length} match(es)`);
+
+    // Also when the list is empty: consumers overwrite, so [] removes teammates that are out of date.
+    const teammatesImported: TeammatesImportedEvent = {
+      eventId: randomUUID(),
+      occurredAt,
+      userId: event.userId,
+      steam64Id: event.steam64Id,
+      teammates: toTeammates(profile.recent_teammates),
+    };
+    await this.amqp.publish(EXCHANGE, Events.TeammatesImported, teammatesImported, { persistent: true });
+    this.logger.log(
+      `Import ${event.eventId}: published the profile, ${matches.length} match(es) and ${teammatesImported.teammates.length} teammate(s)`,
+    );
   }
 
   /**

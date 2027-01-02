@@ -33,6 +33,7 @@ apps/
   stats-service/            wins/losses per player and map
   recommendation-service/   group map ranking, lobby WebSocket (Redis only)
   leetify-service/          fetches matches from Leetify API (Redis cache only)
+  friend-service/           friends, friend requests, friend codes, teammate suggestions
   demo-parser-service/      extracts data from cs2 demo files
 packages/
   contracts/                shared event payload types + DTOs (types only)
@@ -81,7 +82,9 @@ Before saying a task is done: run lint, build and tests for every package you ch
    use Postgres or Redis.
 8. **Redis is a cache, never the source of truth.** Everything in it must be rebuildable.
 9. **User identity = Keycloak `sub`.** Use it as `user_id` everywhere. Do not copy
-   emails, names or passwords into service databases.
+   emails, names or passwords from Keycloak into service databases. Exception: a display name that
+   the user has chosen in MapPick may be stored in user-service, and copied by services that listen
+   to `player.profile_updated`.
 10. **`user.deleted` must be handled by every service** that stores user data (GDPR).
 11. **The caller's Steam64 ID comes only from `AuthUser.steam64Id`**, set by the gateway in services
     using `AuthModule.forRoot({ gatewayIdentity: true })`. Never take it from the URL or body to

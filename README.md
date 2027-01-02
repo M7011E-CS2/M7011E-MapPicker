@@ -49,6 +49,7 @@ pnpm install             # install everything (all apps + packages)
 apps/                    one folder per deployable app
   frontend/              React + Vite SPA
   user-service/          NestJS service (use as the template for new services)
+  friend-service/        friends, requests and teammate suggestions (API: docs/api/friend-service.md)
 packages/                shared types / small helpers only (no business logic)
   auth/  contracts/  tsconfig/
 deploy/

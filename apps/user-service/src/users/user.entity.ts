@@ -11,6 +11,10 @@ export class User {
   @Column({ name: 'steam64_id', type: 'varchar', length: 17, nullable: true, unique: true })
   steam64Id: string | null;
 
+  // Chosen by the user in MapPick, never copied from Keycloak (rule 9). Not unique.
+  @Column({ name: 'display_name', type: 'varchar', length: 24, nullable: true })
+  displayName: string | null;
+
   @Column({ name: 'consent_given', default: false }) // Used to track if the user has given consent for data processing (rule 10)
   consentGiven: boolean;
 

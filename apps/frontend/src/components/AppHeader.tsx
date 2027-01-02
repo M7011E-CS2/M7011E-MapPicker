@@ -1,4 +1,6 @@
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { friendRequestsQuery } from '../api/friends'
 import keycloak from '../keycloak'
 import { isPlainLeftClick, pageHref, type Page } from '../usePage'
 import { Avatar } from './Avatar'
@@ -9,12 +11,17 @@ interface AppHeaderProps {
   onNavigate: (page: Page) => void
   username: string
   avatarUrl: string | null
+  /** Without a display name the user can't have friend requests, so we don't ask for them. */
+  hasDisplayName: boolean
 }
 
 const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
 
 /** Top bar: app name, the main pages, and an account menu (Your profile, Settings, Log out). */
-export function AppHeader({ page, onNavigate, username, avatarUrl }: AppHeaderProps) {
+export function AppHeader({ page, onNavigate, username, avatarUrl, hasDisplayName }: AppHeaderProps) {
+  // If friend-service is down there is no data, so no number: the header looks as usual.
+  const requests = useQuery({ ...friendRequestsQuery(), enabled: hasDisplayName })
+  const receivedCount = (hasDisplayName && requests.data?.received.length) || 0
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null) // the button and the menu together
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -52,7 +59,7 @@ export function AppHeader({ page, onNavigate, username, avatarUrl }: AppHeaderPr
   }
 
   const navLinkClass = (target: Page) =>
-    `rounded-sm border-b-2 px-3 pt-5 pb-4.5 ${focusRing} ${
+    `flex items-center gap-1.75 rounded-sm border-b-2 px-3 pt-2 pb-3 sm:pt-5 sm:pb-4.5 ${focusRing} ${
       page === target
         ? 'border-accent font-semibold text-text'
         : // Lighter than text-muted: the header is see-through, with a scene behind it.
@@ -63,7 +70,7 @@ export function AppHeader({ page, onNavigate, username, avatarUrl }: AppHeaderPr
     // See-through, so a map's scene shows behind it. relative z-20: the header and its account
     // menu lie above the panels.
     <header className="relative z-20 border-b border-white/8 bg-[rgb(11_13_18/0.66)]">
-      <div className="mx-auto flex min-h-16 max-w-280 flex-wrap items-center gap-x-8 gap-y-2 px-6">
+      <div className="mx-auto flex min-h-16 max-w-280 flex-wrap items-center gap-x-8 px-4 pt-1.5 sm:px-6 sm:pt-0">
         <a
           href={pageHref('maps')}
           onClick={event => handleLinkClick(event, 'maps')}
@@ -72,7 +79,9 @@ export function AppHeader({ page, onNavigate, username, avatarUrl }: AppHeaderPr
           MapPick
         </a>
 
-        <nav aria-label="Main" className="flex gap-1">
+        {/* Below 640 px the links don't fit next to the name and the picture: they get their own row.
+            -mx-3 puts the first link's text in line with the name above it. */}
+        <nav aria-label="Main" className="order-last -mx-3 flex basis-full gap-1 sm:order-none sm:mx-0 sm:basis-auto">
           <a
             href={pageHref('maps')}
             onClick={event => handleLinkClick(event, 'maps')}
@@ -88,6 +97,22 @@ export function AppHeader({ page, onNavigate, username, avatarUrl }: AppHeaderPr
             className={navLinkClass('matches')}
           >
             Matches
+          </a>
+          <a
+            href={pageHref('friends')}
+            onClick={event => handleLinkClick(event, 'friends')}
+            aria-current={page === 'friends' ? 'page' : undefined}
+            className={navLinkClass('friends')}
+          >
+            Friends
+            {receivedCount > 0 && (
+              <span className="grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1.5 text-xs font-bold text-bg">
+                <span aria-hidden="true">{receivedCount}</span>
+                <span className="sr-only">
+                  {receivedCount === 1 ? '1 friend request' : `${receivedCount} friend requests`}
+                </span>
+              </span>
+            )}
           </a>
         </nav>
 

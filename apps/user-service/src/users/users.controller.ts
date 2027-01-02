@@ -35,6 +35,7 @@ import { AVATAR_MAX_BYTES } from './avatar-image.js';
 import { ProfileResponse } from './dto/profile.response.js';
 import { Steam64IdResponse } from './dto/steam64-id.response.js';
 import { UpdateConsentDto } from './dto/update-consent.dto.js';
+import { UpdateDisplayNameDto } from './dto/update-display-name.dto.js';
 import { UpdateSteam64IdDto } from './dto/update-steam64-id.dto.js';
 import type { User } from './user.entity.js';
 import { UsersService } from './users.service.js';
@@ -157,6 +158,25 @@ export class UsersController {
     return this.toProfileResponse(profile);
   }
 
+  /** Sets the name the caller's friends see. Returns the updated profile. */
+  @Put('me/display-name')
+  @ApiOperation({ summary: "Set the caller's display name" })
+  @ApiOkResponse({ type: ProfileResponse })
+  @ApiBadRequestResponse({ description: 'displayName is missing or not a valid display name' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid token' })
+  @ApiNotFoundResponse({ description: 'The caller has no user profile yet (call GET /users/me first)' })
+  @ApiConflictResponse({ description: 'Consent not given yet' })
+  async updateMyDisplayName(
+    @CurrentUser() user: AuthUser,
+    @Body() body: UpdateDisplayNameDto,
+  ): Promise<ProfileResponse> {
+    const profile = await this.usersService.updateDisplayName(user.userId, body.displayName);
+    if (!profile) {
+      throw new NotFoundException('User not found');
+    }
+    return this.toProfileResponse(profile);
+  }
+
   /**
    * Uploads a new profile picture (multipart/form-data, field "avatar"). The service
    * re-encodes it as a 512x512 WebP without metadata, stores it, deletes the old one and
@@ -236,6 +256,7 @@ export class UsersController {
       id: profile.id,
       avatarUrl: await this.usersService.getAvatarUrl(profile),
       steam64Id: profile.steam64Id,
+      displayName: profile.displayName,
       consentGiven: profile.consentGiven,
       createdAt: profile.createdAt,
       onboardingStep: this.usersService.onboardingStep(profile),
