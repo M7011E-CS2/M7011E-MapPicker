@@ -129,11 +129,12 @@ export class MembersService {
 
   /**
    * Only one transaction at a time may change members this way; reading is not blocked.
+   * Also used by the teammates import, so no member is deleted while it runs.
    * Needed because we check first and write after. Locking a row is not enough: a new member has no row
    * yet, so a deletion and an older profile event handled at the same time could both see "nothing there",
    * and the deleted user would be back. These changes are short and rare, so waiting costs little.
    */
-  private async lockMembers(manager: EntityManager): Promise<void> {
+  async lockMembers(manager: EntityManager): Promise<void> {
     await manager.query('LOCK TABLE members IN SHARE ROW EXCLUSIVE MODE');
   }
 

@@ -21,6 +21,7 @@ interface OtherMember {
   requestedBy: string;
   createdAt: Date;
   acceptedAt: Date | null;
+  matchesTogether: number | null;
 }
 
 /**
@@ -56,11 +57,11 @@ export class FriendshipsService {
     return {
       received: requests
         .filter((r) => r.requestedBy === r.userId)
-        .map(({ userId, displayName, steam64Id, createdAt }) => ({
+        .map(({ userId, displayName, steam64Id, matchesTogether, createdAt }) => ({
           userId,
           displayName,
           steam64Id,
-          matchesTogether: null, // unknown until teammates are imported
+          matchesTogether,
           createdAt,
         })),
       // No Steam64 ID: the other person has not agreed to show it.
@@ -173,13 +174,18 @@ export class FriendshipsService {
     return !!affected;
   }
 
-  /** The other person in each of the caller's rows with this status, newest first. */
+  /**
+   * The other person in each of the caller's rows with this status, newest first.
+   * matchesTogether comes from the caller's own import; null = they are not in it (LEFT JOIN).
+   */
   private async findOthers(callerId: string, status: FriendshipStatus): Promise<OtherMember[]> {
     return this.dataSource.manager.query(
       `SELECT m.user_id AS "userId", m.display_name AS "displayName", m.steam64_id AS "steam64Id",
-              f.requested_by AS "requestedBy", f.created_at AS "createdAt", f.accepted_at AS "acceptedAt"
+              f.requested_by AS "requestedBy", f.created_at AS "createdAt", f.accepted_at AS "acceptedAt",
+              t.matches AS "matchesTogether"
        FROM friendships f
        JOIN members m ON m.user_id = CASE WHEN f.user_a = $1 THEN f.user_b ELSE f.user_a END
+       LEFT JOIN teammates t ON t.user_id = $1 AND t.teammate_id = m.user_id
        WHERE (f.user_a = $1 OR f.user_b = $1) AND f.status = $2
        ORDER BY f.created_at DESC`,
       [callerId, status],

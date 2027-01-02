@@ -11,6 +11,7 @@ import { DataSource } from 'typeorm';
 import { AppModule } from './../src/app.module.js';
 import { configureApp } from './../src/app.setup.js';
 import { PlayerProfileUpdatedListener } from './../src/events/player-profile-updated.listener.js';
+import { TeammatesImportedListener } from './../src/events/teammates-imported.listener.js';
 import { UserDeletedListener } from './../src/events/user-deleted.listener.js';
 import { MessagingModule } from './../src/messaging/messaging.module.js';
 
@@ -70,6 +71,16 @@ describe('friend-service (e2e, real Postgres)', () => {
     app.get(PlayerProfileUpdatedListener).handle(profile(...args));
   const userDeleted = (userId: string, minute: number) =>
     app.get(UserDeletedListener).handle({ eventId: `del-${userId}-${minute}`, occurredAt: at(minute), userId });
+
+  /** teammates.imported for this member: { steam64Id: matches }. */
+  const teammatesImported = (userId: string, steam64Id: string, list: Record<string, number>) =>
+    app.get(TeammatesImportedListener).handle({
+      eventId: `team-${userId}`,
+      occurredAt: at(0),
+      userId,
+      steam64Id,
+      teammates: Object.entries(list).map(([id, matches]) => ({ steam64Id: id, matches })),
+    });
 
   const member = async (userId: string) => (await sql('SELECT * FROM members WHERE user_id = $1', [userId]))[0];
   const count = async (table: string) => (await sql(`SELECT count(*)::int AS n FROM ${table}`))[0].n;
@@ -476,6 +487,143 @@ describe('friend-service (e2e, real Postgres)', () => {
       await sql(`UPDATE friendships SET status = 'PENDING', accepted_at = NULL`);
       const { received } = await requestsOf(ALICE);
       expect(received.map((r: { displayName: string }) => r.displayName)).toEqual(['Bob', 'bea']);
+    });
+  });
+
+  describe('suggestions', () => {
+    const STRANGER_STEAM = '76561198000000077';
+    const suggestionsOf = async (userId: string) => (await send('get', '/suggestions', userId)).body;
+    const teammateRows = () => sql('SELECT user_id, teammate_id, matches, hidden FROM teammates ORDER BY teammate_id');
+    const setDiscoverable = (userId: string, discoverable: boolean) => send('patch', '/me', userId, { discoverable });
+
+    beforeEach(async () => {
+      await profileUpdated(ALICE, ALICE_STEAM, 'Alice', 0);
+      await profileUpdated(BOB, BOB_STEAM, 'Bob', 0);
+      await profileUpdated(CARL, CARL_STEAM, 'Carl', 0);
+      await sql('UPDATE members SET discoverable = true');
+    });
+
+    it('401 without a token, 400 for an invalid ID, 409 when not a member', async () => {
+      const server = app.getHttpServer();
+      await request(server).get('/suggestions').expect(401);
+      await request(server).post(`/suggestions/${BOB}/request`).expect(401);
+      await request(server).delete(`/suggestions/${BOB}`).expect(401);
+      expect((await send('post', '/suggestions/bob/request', ALICE)).status).toBe(400);
+      expect((await send('delete', '/suggestions/bob', ALICE)).status).toBe(400);
+
+      await userDeleted(ALICE, 1);
+      for (const res of [
+        await send('get', '/suggestions', ALICE),
+        await send('post', `/suggestions/${BOB}/request`, ALICE),
+        await send('delete', `/suggestions/${BOB}`, ALICE),
+      ]) {
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe('NOT_A_MEMBER');
+      }
+    });
+
+    it('only members are stored: no strangers, and not the sender', async () => {
+      await teammatesImported(ALICE, ALICE_STEAM, { [BOB_STEAM]: 6, [STRANGER_STEAM]: 20, [ALICE_STEAM]: 9 });
+      expect(await teammateRows()).toEqual([{ user_id: ALICE, teammate_id: BOB, matches: 6, hidden: false }]);
+    });
+
+    it('nothing is stored when the sender is not a member, or has another Steam64 ID now', async () => {
+      await teammatesImported(ALICE, NEW_STEAM, { [BOB_STEAM]: 6 });
+      await userDeleted(ALICE, 1);
+      await teammatesImported(ALICE, ALICE_STEAM, { [BOB_STEAM]: 6 });
+      expect(await teammateRows()).toEqual([]);
+    });
+
+    it('the same event twice → the same rows', async () => {
+      await teammatesImported(ALICE, ALICE_STEAM, { [BOB_STEAM]: 6, [CARL_STEAM]: 4 });
+      const before = await teammateRows();
+      await teammatesImported(ALICE, ALICE_STEAM, { [BOB_STEAM]: 6, [CARL_STEAM]: 4 });
+      expect(await teammateRows()).toEqual(before);
+    });
+
+    it('the same person twice in one list → stored once', async () => {
+      await app.get(TeammatesImportedListener).handle({
+        eventId: 'evt',
+        occurredAt: at(0),
+        userId: ALICE,
+        steam64Id: ALICE_STEAM,
+        teammates: [BOB_STEAM, BOB_STEAM].map((steam64Id) => ({ steam64Id, matches: 5 })),
+      });
+      expect(await count('teammates')).toBe(1);
+    });
+
+    it("a new list replaces the old one, and leaves other members' lists alone", async () => {
+      await teammatesImported(ALICE, ALICE_STEAM, { [BOB_STEAM]: 6, [CARL_STEAM]: 4 });
+      await teammatesImported(BOB, BOB_STEAM, { [ALICE_STEAM]: 6 });
+      await teammatesImported(ALICE, ALICE_STEAM, { [CARL_STEAM]: 5 });
+      expect(await suggestionsOf(ALICE)).toEqual([{ userId: CARL, displayName: 'Carl', matches: 5 }]);
+      await teammatesImported(ALICE, ALICE_STEAM, {});
+      expect(await teammateRows()).toEqual([{ user_id: BOB, teammate_id: ALICE, matches: 6, hidden: false }]);
+    });
+
+    it('at least 3 matches, most matches first, and only the fields in the API document', async () => {
+      await teammatesImported(ALICE, ALICE_STEAM, { [BOB_STEAM]: 3, [CARL_STEAM]: 14 });
+      expect(await suggestionsOf(ALICE)).toEqual([
+        { userId: CARL, displayName: 'Carl', matches: 14 },
+        { userId: BOB, displayName: 'Bob', matches: 3 },
+      ]);
+      await teammatesImported(ALICE, ALICE_STEAM, { [BOB_STEAM]: 2, [CARL_STEAM]: 14 });
+      expect(await suggestionsOf(ALICE)).toHaveLength(1);
+    });
+
+    it.each([
+      ['the caller', ALICE],
+      ['the other person', BOB],
+    ])('nothing is suggested when %s has discoverable off, and no request can be sent', async (_, userId) => {
+      await teammatesImported(ALICE, ALICE_STEAM, { [BOB_STEAM]: 6 });
+      await setDiscoverable(userId, false);
+      expect(await suggestionsOf(ALICE)).toEqual([]);
+      expect((await send('post', `/suggestions/${BOB}/request`, ALICE)).status).toBe(404);
+      await setDiscoverable(userId, true);
+      expect(await suggestionsOf(ALICE)).toHaveLength(1);
+    });
+
+    it('a hidden person stays hidden after new imports, also when they were missing from one', async () => {
+      await teammatesImported(ALICE, ALICE_STEAM, { [BOB_STEAM]: 6 });
+      expect((await send('delete', `/suggestions/${BOB}`, ALICE)).status).toBe(204);
+      expect((await send('delete', `/suggestions/${BOB}`, ALICE)).status).toBe(404);
+      await teammatesImported(ALICE, ALICE_STEAM, { [BOB_STEAM]: 8 });
+      await teammatesImported(ALICE, ALICE_STEAM, {});
+      await teammatesImported(ALICE, ALICE_STEAM, { [BOB_STEAM]: 9 });
+      expect(await suggestionsOf(ALICE)).toEqual([]);
+      expect(await teammateRows()).toEqual([{ user_id: ALICE, teammate_id: BOB, matches: 9, hidden: true }]);
+    });
+
+    it('send from a suggestion → a request, and nobody suggests the other any more', async () => {
+      await teammatesImported(ALICE, ALICE_STEAM, { [BOB_STEAM]: 6 });
+      await teammatesImported(BOB, BOB_STEAM, { [ALICE_STEAM]: 7 });
+      const res = await send('post', `/suggestions/${BOB}/request`, ALICE);
+      expect(res.status).toBe(201);
+      expect(res.body).toEqual({ userId: BOB, displayName: 'Bob', status: 'PENDING' });
+      expect(await suggestionsOf(ALICE)).toEqual([]);
+      expect(await suggestionsOf(BOB)).toEqual([]);
+
+      await send('post', `/requests/${ALICE}/accept`, BOB);
+      expect(await suggestionsOf(ALICE)).toEqual([]);
+      expect((await send('post', `/suggestions/${BOB}/request`, ALICE)).status).toBe(404);
+    });
+
+    it('someone who is not a suggestion → 404, so a user ID is not enough to send a request', async () => {
+      expect((await send('post', `/suggestions/${BOB}/request`, ALICE)).status).toBe(404);
+      expect((await send('delete', `/suggestions/${BOB}`, ALICE)).status).toBe(404);
+      expect(await count('friendships')).toBe(0);
+    });
+
+    it("matchesTogether in a received request comes from the receiver's own import", async () => {
+      const friendCode = (await member(ALICE)).friend_code;
+      await send('post', '/requests', BOB, { friendCode });
+      await send('post', '/requests', CARL, { friendCode });
+      await teammatesImported(ALICE, ALICE_STEAM, { [BOB_STEAM]: 1 });
+      await teammatesImported(CARL, CARL_STEAM, { [ALICE_STEAM]: 50 });
+      const { received } = (await send('get', '/requests', ALICE)).body;
+      expect(received).toHaveLength(2);
+      expect(received).toContainEqual(expect.objectContaining({ userId: BOB, matchesTogether: 1 }));
+      expect(received).toContainEqual(expect.objectContaining({ userId: CARL, matchesTogether: null }));
     });
   });
 

@@ -1,8 +1,10 @@
 import { Nack } from '@golevelup/nestjs-rabbitmq';
 import { Logger } from '@nestjs/common';
-import type { PlayerProfileUpdatedEvent, UserDeletedEvent } from 'contracts';
+import type { PlayerProfileUpdatedEvent, TeammatesImportedEvent, UserDeletedEvent } from 'contracts';
 import type { MembersService } from '../members/members.service.js';
+import type { SuggestionsService } from '../suggestions/suggestions.service.js';
 import { PlayerProfileUpdatedListener } from './player-profile-updated.listener.js';
+import { TeammatesImportedListener } from './teammates-imported.listener.js';
 import { UserDeletedListener } from './user-deleted.listener.js';
 
 const profileEvent: PlayerProfileUpdatedEvent = {
@@ -18,15 +20,26 @@ const deletedEvent: UserDeletedEvent = {
   userId: profileEvent.userId,
 };
 
+const teammatesEvent: TeammatesImportedEvent = {
+  eventId: 'evt-3',
+  occurredAt: profileEvent.occurredAt,
+  userId: profileEvent.userId,
+  steam64Id: '76561198000000001',
+  teammates: [{ steam64Id: '76561198000000002', matches: 4 }],
+};
+
 describe('event listeners', () => {
   const members = { applyProfile: vi.fn(), remove: vi.fn() };
   const profiles = new PlayerProfileUpdatedListener(members as unknown as MembersService);
   const deletions = new UserDeletedListener(members as unknown as MembersService);
+  const suggestions = { replaceTeammates: vi.fn() };
+  const teammates = new TeammatesImportedListener(suggestions as unknown as SuggestionsService);
   let logged: string[];
 
   beforeEach(() => {
     vi.resetAllMocks();
     members.applyProfile.mockResolvedValue(true);
+    suggestions.replaceTeammates.mockResolvedValue(true);
     logged = [];
     for (const level of ['log', 'warn'] as const) {
       vi.spyOn(Logger.prototype, level).mockImplementation((message: unknown) => void logged.push(String(message)));
@@ -40,6 +53,7 @@ describe('event listeners', () => {
     expect((result as Nack).requeue).toBe(false);
     expect(members.applyProfile).not.toHaveBeenCalled();
     expect(members.remove).not.toHaveBeenCalled();
+    expect(suggestions.replaceTeammates).not.toHaveBeenCalled();
   }
 
   describe('player.profile_updated', () => {
@@ -96,11 +110,47 @@ describe('event listeners', () => {
     });
   });
 
+  describe('teammates.imported', () => {
+    it.each([
+      ['a list', teammatesEvent],
+      ['an empty list', { ...teammatesEvent, teammates: [] }],
+      ['an ID that is not an individual account', { ...teammatesEvent, teammates: [{ steam64Id: '1'.repeat(17), matches: 1 }] }],
+    ])('handles %s and acks', async (_, event) => {
+      await expect(teammates.handle(event)).resolves.toBeUndefined();
+      expect(suggestions.replaceTeammates).toHaveBeenCalledExactlyOnceWith(event);
+    });
+
+    it('acks when the sender is not a member', async () => {
+      suggestions.replaceTeammates.mockResolvedValue(false);
+      await expect(teammates.handle(teammatesEvent)).resolves.toBeUndefined();
+    });
+
+    it.each([
+      ['null', null],
+      ['userId missing', { ...teammatesEvent, userId: undefined }],
+      ['steam64Id missing', { ...teammatesEvent, steam64Id: undefined }],
+      ['teammates missing', { ...teammatesEvent, teammates: undefined }],
+      ['a null teammate', { ...teammatesEvent, teammates: [null] }],
+      ['a teammate without an ID', { ...teammatesEvent, teammates: [{ matches: 3 }] }],
+      ['0 matches', { ...teammatesEvent, teammates: [{ steam64Id: '76561198000000002', matches: 0 }] }],
+      ['too many matches for the column', { ...teammatesEvent, teammates: [{ steam64Id: '76561198000000002', matches: 2 ** 31 }] }],
+    ])('invalid (%s) → dead-letter queue', async (_, event) => {
+      expectDeadLettered(await teammates.handle(event));
+    });
+
+    it('database error → throws, so the message is not lost', async () => {
+      suggestions.replaceTeammates.mockRejectedValue(new Error('connection lost'));
+      await expect(teammates.handle(teammatesEvent)).rejects.toThrow('connection lost');
+    });
+  });
+
   it('never logs a name or a Steam64 ID, valid message or not', async () => {
     await profiles.handle(profileEvent);
     await profiles.handle({ ...profileEvent, userId: 'bad' });
     await deletions.handle(deletedEvent);
-    expect(logged).toHaveLength(3);
+    await teammates.handle(teammatesEvent);
+    await teammates.handle({ ...teammatesEvent, userId: 'bad' });
+    expect(logged).toHaveLength(5);
     expect(logged.join()).not.toMatch(/Rasmus|7656119/);
   });
 });

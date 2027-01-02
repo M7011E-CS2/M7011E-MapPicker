@@ -1,4 +1,4 @@
-import type { PlayerProfileUpdatedEvent, UserDeletedEvent } from 'contracts';
+import type { PlayerProfileUpdatedEvent, TeammatesImportedEvent, UserDeletedEvent } from 'contracts';
 
 /**
  * Checks for incoming events. Messages come from other services, so they are checked before they
@@ -11,6 +11,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STEAM64_ID = /^7656119\d{10}$/;
 /** Size of the display_name column. */
 const MAX_DISPLAY_NAME = 24;
+/** Largest value in the teammates.matches column. */
+const MAX_INTEGER = 2_147_483_647;
 
 function isUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID.test(value);
@@ -46,4 +48,33 @@ export function isPlayerProfileUpdated(event: unknown): event is PlayerProfileUp
 export function isUserDeleted(event: unknown): event is UserDeletedEvent {
   const e = event as UserDeletedEvent | undefined;
   return typeof e === 'object' && e !== null && isUuid(e.userId) && isIsoDate(e.occurredAt);
+}
+
+/**
+ * For a teammate, any 17 digits are fine: an ID that belongs to no member is dropped anyway, and one
+ * unusual entry must not stop the whole import.
+ */
+function isTeammate(value: unknown): value is TeammatesImportedEvent['teammates'][number] {
+  const t = value as TeammatesImportedEvent['teammates'][number] | undefined;
+  return (
+    typeof t === 'object' &&
+    t !== null &&
+    typeof t.steam64Id === 'string' &&
+    /^\d{17}$/.test(t.steam64Id) &&
+    Number.isInteger(t.matches) &&
+    t.matches > 0 &&
+    t.matches <= MAX_INTEGER
+  );
+}
+
+export function isTeammatesImported(event: unknown): event is TeammatesImportedEvent {
+  const e = event as TeammatesImportedEvent | undefined;
+  return (
+    typeof e === 'object' &&
+    e !== null &&
+    isUuid(e.userId) &&
+    isSteam64Id(e.steam64Id) &&
+    Array.isArray(e.teammates) &&
+    e.teammates.every(isTeammate)
+  );
 }

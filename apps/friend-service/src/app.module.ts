@@ -12,6 +12,7 @@ import { MembersModule } from './members/members.module.js';
 import { RemovedMember } from './members/removed-member.entity.js';
 import { MessagingModule } from './messaging/messaging.module.js';
 import { CreateFriends1798894800000 } from './migrations/1798894800000-CreateFriends.js';
+import { SuggestionsModule } from './suggestions/suggestions.module.js';
 import { Teammate } from './suggestions/teammate.entity.js';
 
 /**
@@ -39,6 +40,7 @@ import { Teammate } from './suggestions/teammate.entity.js';
     MessagingModule,
     MembersModule,
     FriendshipsModule,
+    SuggestionsModule,
     EventsModule,
   ],
   controllers: [HealthController],
