@@ -1,5 +1,8 @@
-import type { ImportedMatch, MatchOutcome, PlayerRanks, SkillRatings } from 'contracts';
-import type { LeetifyMatch, LeetifyRanks, LeetifyRating } from './leetify.types.js';
+import type { ImportedMatch, MatchOutcome, PlayerRanks, SkillRatings, TeammatesImportedEvent } from 'contracts';
+import type { LeetifyMatch, LeetifyRanks, LeetifyRating, LeetifyTeammate } from './leetify.types.js';
+
+/** A Steam64 ID is exactly 17 digits. */
+export const STEAM64_ID = /^\d{17}$/;
 
 /**
  * Leetify's snake_case ranks → our camelCase PlayerRanks (packages/contracts).
@@ -30,6 +33,17 @@ export function toSkillRatings(rating: LeetifyRating | undefined | null): SkillR
     ctLeetify: rating.ct_leetify ?? null,
     tLeetify: rating.t_leetify ?? null,
   };
+}
+
+/**
+ * Leetify's recent teammates → the list in teammates.imported. [] when Leetify sent none.
+ * Entries without a valid Steam64 ID or a positive whole count are skipped: one bad entry must not
+ * stop the import. Skipped silently, because these people never agreed to be in our logs.
+ */
+export function toTeammates(teammates: LeetifyTeammate[] | undefined | null): TeammatesImportedEvent['teammates'] {
+  return (teammates ?? [])
+    .filter((t) => STEAM64_ID.test(t.steam64_id) && Number.isInteger(t.recent_matches_count) && t.recent_matches_count > 0)
+    .map((t) => ({ steam64Id: t.steam64_id, matches: t.recent_matches_count }));
 }
 
 /**

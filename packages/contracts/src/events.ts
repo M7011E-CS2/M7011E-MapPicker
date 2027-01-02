@@ -7,6 +7,7 @@ export const Events = {
   ImportRequested: 'import.requested',
   ProfileImported: 'profile.imported',
   MatchesImported: 'matches.imported',
+  TeammatesImported: 'teammates.imported',
   PlayerLinked: 'player.linked',
   PlayerUnlinked: 'player.unlinked',
   PlayerProfileUpdated: 'player.profile_updated',
@@ -109,6 +110,18 @@ export interface MatchesImportedEvent extends EventEnvelope {
   userId: string;            // Keycloak sub of the account that requested the import
   steam64Id: string;         // 17 digits; the player the matches belong to. Consumers reject events without it.
   matches: ImportedMatch[];
+}
+
+/**
+ * Who the player recently played with, counted by Leetify.
+ * Publisher: leetify-service, after every profile import. Consumer: friend-service.
+ * Most of these people never agreed to anything: consumers may only store those who use the feature,
+ * and must never log the others. Carries the full current list, so consumers overwrite what they have.
+ */
+export interface TeammatesImportedEvent extends EventEnvelope {
+  userId: string;      // Keycloak sub of the account that requested the import
+  steam64Id: string;   // 17 digits; the player the list belongs to
+  teammates: { steam64Id: string; matches: number }[]; // [] = none
 }
 
 /** One match from the player's point of view. Values are Leetify's own, never recalculated. */
