@@ -25,6 +25,11 @@ export class MembersService {
     return this.dataSource.manager.findOneBy(Member, { userId });
   }
 
+  /** `friendCode` as stored: 8 characters, no dash. */
+  async findByFriendCode(friendCode: string): Promise<Member | null> {
+    return this.dataSource.manager.findOneBy(Member, { friendCode });
+  }
+
   /** The member, or 409 NOT_A_MEMBER: no display name yet, or the event has not arrived. */
   async getOrThrow(userId: string): Promise<Member> {
     const member = await this.find(userId);
@@ -70,9 +75,13 @@ export class MembersService {
         return true;
       }
 
-      // user-service lets only one account link a Steam64 ID. If another member still has this one,
-      // that member's row is out of date.
-      await manager.delete(Member, { steam64Id, userId: Not(userId) });
+      // user-service lets only one account link a Steam64 ID, so if another member has this one,
+      // either their row or this event is out of date: the newest wins.
+      const sameSteamId = await manager.findOneBy(Member, { steam64Id, userId: Not(userId) });
+      if (sameSteamId) {
+        if (occurredAt <= sameSteamId.profileChangedAt) return false;
+        await manager.delete(Member, { userId: sameSteamId.userId });
+      }
 
       const profile = { steam64Id, displayName, profileChangedAt: occurredAt };
       if (!member) {
@@ -138,6 +147,6 @@ export class MembersService {
   }
 }
 
-function notAMember(): CodedConflictException {
+export function notAMember(): CodedConflictException {
   return new CodedConflictException('NOT_A_MEMBER', 'Choose a display name first. A new one can take a few seconds');
 }

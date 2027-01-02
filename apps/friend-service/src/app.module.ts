@@ -5,6 +5,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule, JwtAuthGuard } from 'auth';
 import { EventsModule } from './events/events.module.js';
 import { Friendship } from './friendships/friendship.entity.js';
+import { FriendshipsModule } from './friendships/friendships.module.js';
 import { HealthController } from './health/health.controller.js';
 import { Member } from './members/member.entity.js';
 import { MembersModule } from './members/members.module.js';
@@ -37,6 +38,7 @@ import { Teammate } from './suggestions/teammate.entity.js';
     AuthModule,
     MessagingModule,
     MembersModule,
+    FriendshipsModule,
     EventsModule,
   ],
   controllers: [HealthController],

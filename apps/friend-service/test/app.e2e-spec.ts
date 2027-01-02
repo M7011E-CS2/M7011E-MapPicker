@@ -226,6 +226,19 @@ describe('friend-service (e2e, real Postgres)', () => {
       expect(await member(ALICE)).toMatchObject({ steam64_id: NEW_STEAM });
     });
 
+    it('a late event with a Steam64 ID that now belongs to someone else → skipped, the new owner stays', async () => {
+      await profileUpdated(ALICE, ALICE_STEAM, 'Alice', 0);
+      await profileUpdated(BOB, BOB_STEAM, 'Bob', 0);
+      // Alice changed her ID (minute 2, not here yet) and Bob linked her old one (minute 3).
+      await profileUpdated(BOB, ALICE_STEAM, 'Bob', 3);
+      const bob = await member(BOB);
+      await profileUpdated(ALICE, ALICE_STEAM, 'Alice', 1);
+      expect(await member(BOB)).toEqual(bob);
+      await profileUpdated(ALICE, NEW_STEAM, 'Alice', 2);
+      expect(await member(ALICE)).toMatchObject({ steam64_id: NEW_STEAM });
+      expect(await member(BOB)).toEqual(bob);
+    });
+
     it('withdrawn consent → everything about the member is deleted, also when sent twice', async () => {
       await aliceWithConnections();
       await profileUpdated(ALICE, null, null, 1);
@@ -275,6 +288,194 @@ describe('friend-service (e2e, real Postgres)', () => {
       });
       await profileEvent;
       expect(await member(ALICE)).toBeUndefined();
+    });
+  });
+
+  describe('requests and friends', () => {
+    /** Sends a request with the other member's friend code. */
+    async function sendTo(from: string, to: string) {
+      return send('post', '/requests', from, { friendCode: (await member(to)).friend_code });
+    }
+    const friendsOf = async (userId: string) => (await send('get', '/', userId)).body;
+    const requestsOf = async (userId: string) => (await send('get', '/requests', userId)).body;
+    const isoDate = expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/);
+
+    /** Gives this member unanswered requests to people who exist only for this. */
+    async function fillRequests(userId: string, amount: number) {
+      await sql(
+        `INSERT INTO members (user_id, steam64_id, display_name, friend_code, profile_changed_at)
+         SELECT ('ffffffff-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, '765611990' || lpad(n::text, 8, '0'),
+                'Filler', 'F' || lpad(n::text, 7, '0'), now()
+         FROM generate_series(1, $1::int) n`,
+        [amount],
+      );
+      await sql(
+        `INSERT INTO friendships (user_a, user_b, requested_by, status)
+         SELECT $1, user_id, $1, 'PENDING' FROM members WHERE display_name = 'Filler'`,
+        [userId],
+      );
+    }
+
+    beforeEach(async () => {
+      await profileUpdated(ALICE, ALICE_STEAM, 'Alice', 0);
+      await profileUpdated(BOB, BOB_STEAM, 'Bob', 0);
+      await profileUpdated(CARL, CARL_STEAM, 'Carl', 0);
+    });
+
+    it('401 without a token', async () => {
+      const server = app.getHttpServer();
+      await request(server).get('/').expect(401);
+      await request(server).delete(`/${BOB}`).expect(401);
+      await request(server).get('/requests').expect(401);
+      await request(server).post('/requests').send({ friendCode: '7K4Q-92XD' }).expect(401);
+      await request(server).post(`/requests/${BOB}/accept`).expect(401);
+      await request(server).delete(`/requests/${BOB}`).expect(401);
+    });
+
+    it('409 NOT_A_MEMBER on every route', async () => {
+      await userDeleted(ALICE, 1);
+      for (const res of [
+        await send('get', '/', ALICE),
+        await send('delete', `/${BOB}`, ALICE),
+        await send('get', '/requests', ALICE),
+        await sendTo(ALICE, BOB),
+        await send('post', `/requests/${BOB}/accept`, ALICE),
+        await send('delete', `/requests/${BOB}`, ALICE),
+      ]) {
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe('NOT_A_MEMBER');
+      }
+    });
+
+    it('400 for an invalid code or ID', async () => {
+      for (const body of [{}, { friendCode: 'ABC' }, { friendCode: 'ABCD-EFG0' }, { friendCode: 12345678 }]) {
+        expect((await send('post', '/requests', ALICE, body)).status).toBe(400);
+      }
+      expect((await send('post', '/requests/bob/accept', ALICE)).status).toBe(400);
+      expect((await send('delete', '/requests/bob', ALICE)).status).toBe(400);
+      expect((await send('delete', '/bob', ALICE)).status).toBe(400);
+    });
+
+    it('send → each side sees only the fields in the API document', async () => {
+      const res = await sendTo(ALICE, BOB);
+      expect(res.status).toBe(201);
+      expect(res.body).toEqual({ userId: BOB, displayName: 'Bob', status: 'PENDING' });
+
+      expect(await requestsOf(ALICE)).toEqual({
+        received: [],
+        sent: [{ userId: BOB, displayName: 'Bob', createdAt: isoDate }],
+      });
+      expect(await requestsOf(BOB)).toEqual({
+        received: [{ userId: ALICE, displayName: 'Alice', steam64Id: ALICE_STEAM, matchesTogether: null, createdAt: isoDate }],
+        sent: [],
+      });
+      expect(await friendsOf(ALICE)).toEqual([]);
+    });
+
+    it('the code works without the dash and in small letters', async () => {
+      const friendCode = (await send('get', '/me', BOB)).body.friendCode.toLowerCase();
+      expect((await send('post', '/requests', ALICE, { friendCode })).status).toBe(201);
+    });
+
+    it('unknown code → 404, own code → OWN_CODE, an old code stops working', async () => {
+      const oldCode = (await member(BOB)).friend_code;
+      await send('post', '/me/code', BOB);
+      expect((await send('post', '/requests', ALICE, { friendCode: oldCode })).status).toBe(404);
+      const own = await sendTo(ALICE, ALICE);
+      expect(own.status).toBe(409);
+      expect(own.body.code).toBe('OWN_CODE');
+    });
+
+    it('accept → friends, and both see each other', async () => {
+      await sendTo(ALICE, BOB);
+      const res = await send('post', `/requests/${ALICE}/accept`, BOB);
+      expect(res.status).toBe(204);
+      expect(await friendsOf(ALICE)).toEqual([{ userId: BOB, displayName: 'Bob', steam64Id: BOB_STEAM, since: isoDate }]);
+      expect(await friendsOf(BOB)).toEqual([{ userId: ALICE, displayName: 'Alice', steam64Id: ALICE_STEAM, since: isoDate }]);
+      expect(await requestsOf(BOB)).toEqual({ received: [], sent: [] });
+      expect((await sendTo(ALICE, BOB)).body.code).toBe('ALREADY_FRIENDS');
+      expect((await send('post', `/requests/${ALICE}/accept`, BOB)).status).toBe(404); // no request any more
+      expect((await send('delete', `/requests/${ALICE}`, BOB)).status).toBe(404); // friends are not a request
+    });
+
+    it('accepting your own request, or as a third person → 404', async () => {
+      await sendTo(ALICE, BOB);
+      expect((await send('post', `/requests/${BOB}/accept`, ALICE)).status).toBe(404);
+      expect((await send('post', `/requests/${ALICE}/accept`, CARL)).status).toBe(404);
+      expect((await send('post', `/requests/${BOB}/accept`, CARL)).status).toBe(404);
+      expect((await send('post', `/requests/${ALICE}/accept`, ALICE)).status).toBe(404);
+      expect(await friendsOf(ALICE)).toEqual([]);
+    });
+
+    it('decline → gone, and the sender can ask again', async () => {
+      await sendTo(ALICE, BOB);
+      expect((await sendTo(ALICE, BOB)).body.code).toBe('ALREADY_SENT');
+      expect((await send('delete', `/requests/${ALICE}`, CARL)).status).toBe(404); // not Carl's request
+      expect((await send('delete', `/requests/${ALICE}`, BOB)).status).toBe(204);
+      expect((await send('delete', `/requests/${ALICE}`, BOB)).status).toBe(404);
+      expect((await sendTo(ALICE, BOB)).status).toBe(201);
+    });
+
+    it('take back → gone for both', async () => {
+      await sendTo(ALICE, BOB);
+      expect((await send('delete', `/requests/${BOB}`, ALICE)).status).toBe(204);
+      expect(await requestsOf(BOB)).toEqual({ received: [], sent: [] });
+    });
+
+    it('remove a friend → gone for both; an unanswered request is not a friend', async () => {
+      await sendTo(ALICE, BOB);
+      expect((await send('delete', `/${ALICE}`, BOB)).status).toBe(404);
+      await send('post', `/requests/${ALICE}/accept`, BOB);
+      // Capitals in the URL are the same user.
+      expect((await send('delete', `/${ALICE.toUpperCase()}`, BOB)).status).toBe(204);
+      expect(await friendsOf(ALICE)).toEqual([]);
+      expect((await send('delete', `/${BOB}`, ALICE)).status).toBe(404);
+    });
+
+    it('sending to someone who has already sent → friends at once', async () => {
+      await sendTo(ALICE, BOB);
+      const res = await sendTo(BOB, ALICE);
+      expect(res.status).toBe(201);
+      expect(res.body).toEqual({ userId: ALICE, displayName: 'Alice', status: 'ACCEPTED' });
+      expect(await friendsOf(ALICE)).toHaveLength(1);
+    });
+
+    it('both sending at the same time → one row, friends, and no deadlock', async () => {
+      for (let round = 0; round < 10; round++) {
+        await sql('TRUNCATE friendships');
+        const results = await Promise.all([sendTo(ALICE, BOB), sendTo(BOB, ALICE)]);
+        expect(results.map((r) => r.status)).toEqual([201, 201]);
+        expect(new Set(results.map((r) => r.body.status))).toEqual(new Set(['ACCEPTED', 'PENDING']));
+        expect(await count('friendships')).toBe(1);
+      }
+    });
+
+    it('at most 50 unanswered requests, also when two are sent at the same time', async () => {
+      await fillRequests(ALICE, 49);
+      const results = await Promise.all([sendTo(ALICE, BOB), sendTo(ALICE, CARL)]);
+      expect(new Set(results.map((r) => r.status))).toEqual(new Set([201, 409]));
+      expect(results.find((r) => r.status === 409)?.body.code).toBe('TOO_MANY_REQUESTS_SENT');
+      expect(await count('friendships')).toBe(50);
+    });
+
+    it('accepting by sending back works at the limit', async () => {
+      await fillRequests(ALICE, 50);
+      await sendTo(BOB, ALICE);
+      expect((await sendTo(ALICE, BOB)).body.status).toBe('ACCEPTED');
+      expect((await sendTo(ALICE, CARL)).body.code).toBe('TOO_MANY_REQUESTS_SENT');
+    });
+
+    it('friends are sorted by name, requests newest first', async () => {
+      await profileUpdated(CARL, CARL_STEAM, 'bea', 1); // small b: still before Bob
+      await sql(
+        `INSERT INTO friendships (user_a, user_b, requested_by, status, created_at, accepted_at)
+         VALUES ($1, $2, $2, 'ACCEPTED', $4, $4), ($1, $3, $3, 'ACCEPTED', $5, $5)`,
+        [ALICE, BOB, CARL, at(2), at(1)], // Bob is the newest
+      );
+      expect((await friendsOf(ALICE)).map((f: { displayName: string }) => f.displayName)).toEqual(['bea', 'Bob']);
+      await sql(`UPDATE friendships SET status = 'PENDING', accepted_at = NULL`);
+      const { received } = await requestsOf(ALICE);
+      expect(received.map((r: { displayName: string }) => r.displayName)).toEqual(['Bob', 'bea']);
     });
   });
 
