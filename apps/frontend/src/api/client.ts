@@ -10,12 +10,28 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
 /** Thrown for any non-2xx response, so callers (and TanStack Query) see it as an error. */
 export class ApiError extends Error {
   readonly status: number
+  /** Why, for services that say so in the body (e.g. friend-service: 'ALREADY_FRIENDS'). */
+  readonly code: string | undefined
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = code
   }
+}
+
+/** The `code` in an error's JSON body. undefined if there is none, or the body is not JSON (e.g. a proxy's page). */
+async function readErrorCode(response: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = await response.json()
+    if (typeof body === 'object' && body !== null && 'code' in body && typeof body.code === 'string') {
+      return body.code
+    }
+  } catch {
+    // Not JSON: the status is all we know.
+  }
+  return undefined
 }
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -40,7 +56,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers })
 
   if (!response.ok) {
-    throw new ApiError(response.status, `Request failed: ${response.status} ${response.statusText}`)
+    throw new ApiError(response.status, `Request failed: ${response.status} ${response.statusText}`, await readErrorCode(response))
   }
 
   // 204 No Content (e.g. DELETE) has no body.

@@ -5,6 +5,7 @@ import { meQuery } from './api/users';
 import { AppHeader } from './components/AppHeader';
 import { ConsentOnboarding } from './components/ConsentOnboarding';
 import { DemosPanel } from './components/DemosPanel';
+import { FriendsPage } from './components/FriendsPage';
 import { ImportProvider } from './components/ImportProvider';
 import { MapDetailPage } from './components/MapDetailPage';
 import { MatchesPage } from './components/MatchesPage';
@@ -139,9 +140,10 @@ function App() {
         onNavigate={navigate}
         username={username}
         avatarUrl={me.data.avatarUrl}
+        hasDisplayName={me.data.displayName !== null}
       />
 
-      <main className="mx-auto w-full max-w-280 flex-1 px-6 pt-10 pb-12">
+      <main className="mx-auto w-full max-w-280 flex-1 px-4 pt-10 pb-12 sm:px-6">
         {/* Always set here: onboarding is not done before a Steam64 ID is linked. */}
         {page === 'maps' && me.data.steam64Id && <MapsPage steam64Id={me.data.steam64Id} />}
         {/* key: a new map starts fresh (e.g. "Show all" closed again), not with the last map's state. */}
@@ -158,6 +160,9 @@ function App() {
             {page === 'demos' && me.data.steam64Id && <DemosPanel steam64Id={me.data.steam64Id} />}
           </>
         )}
+
+        {/* Always set here, like above. FriendsPage needs the ImportProvider, which needs the ID. */}
+        {page === 'friends' && me.data.steam64Id && <FriendsPage me={me.data} username={username} />}
 
         {/* No header tab is marked here: the profile is reached from the account menu. */}
         {page === 'profile' && me.data.steam64Id && (

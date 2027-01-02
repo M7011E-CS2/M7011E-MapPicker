@@ -1,14 +1,17 @@
 import { useEffect, useState, type MouseEvent } from 'react'
 
 // The current page lives in the query string: `/` is Maps, `/?page=matches` (all matches),
-// `/?page=demos` (uploaded demos), `/?page=settings`, `/?page=profile`, and one map's details are
-// `/?page=map&map=de_inferno`.
+// `/?page=demos` (uploaded demos), `/?page=friends`, `/?page=settings`, `/?page=profile`, and one
+// map's details are `/?page=map&map=de_inferno`.
+// A friend link also has a friend code: `/?page=friends&friend=7K4Q-92XD` (read by AddFriend).
+// Never name a parameter `code`: that is the name of Keycloak's login code, and Keycloak refuses to
+// send someone who logs in back to an address that has it.
 // - Not paths like /matches: production nginx uses its default config, so refreshing such a
 //   path would give 404.
 // - Not hashes: Keycloak returns its login data in the URL hash, and DemosPanel uses hash
 //   links to jump to a match.
 
-export type Page = 'maps' | 'matches' | 'demos' | 'settings' | 'profile' | 'map'
+export type Page = 'maps' | 'matches' | 'demos' | 'friends' | 'settings' | 'profile' | 'map'
 
 interface PageLocation {
   page: Page
@@ -24,7 +27,7 @@ function readLocation(): PageLocation {
   if (page === 'map' && map) {
     return { page: 'map', map }
   }
-  if (page === 'matches' || page === 'demos' || page === 'settings' || page === 'profile') {
+  if (page === 'matches' || page === 'demos' || page === 'friends' || page === 'settings' || page === 'profile') {
     return { page, map: null }
   }
   return { page: 'maps', map: null }
